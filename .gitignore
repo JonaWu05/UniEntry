@@ -8,6 +8,7 @@
 .env
 /accounts.json
 /apps.yaml
+/premission.yml
 
 # 編輯器 / 系統雜物
 .DS_Store

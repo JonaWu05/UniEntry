@@ -19,7 +19,8 @@
                                                         (GET /api/verify)
 ```
 
-- 「你是誰」歸這裡,「你能做什麼」留在各服務;身分鍵格式 `local:<帳號>` / `discord:<Discord ID>`。
+- 「你是誰」與「你在各 app 有哪些角色/權限」歸這裡;身分鍵格式 `local:<帳號>` / `discord:<Discord ID>`。
+  各服務只驗 JWT 並讀自己的 app roles / permissions,不保存權限設定。
 - [entryauth](entryauth/) 為可被其他 Go 專案 import 的共用驗證套件(標準庫 + golang-jwt),
   與本服務共用同一組 `JWT_SECRET`。
 
@@ -40,6 +41,7 @@
 cp .env.example .env                        # 填 JWT_SECRET(openssl rand -base64 32)
 cp accounts.example.json accounts.json      # 密碼 hash 用 go run ./cmd/hashpw '密碼' 產生
 cp apps.example.yaml apps.yaml              # 填入自己的工具清單
+cp premission.example.yml premission.yml    # 填入集中式角色與權限設定
 
 # 2. 建置並啟動(預設 127.0.0.1:8081)
 make build
@@ -58,10 +60,19 @@ make run
 | `JWT_SECRET` | 必填;所有依賴本服務驗證的服務共用同一組 |
 | `HOST` / `PORT` | 監聽位址(僅接受 localhost / 內網 IP)/ 埠號,預設 `127.0.0.1:8081` |
 | `JWT_EXPIRE_HOURS` | JWT 有效期,預設 24 |
-| `ACCOUNTS_FILE` / `APPS_FILE` | 設定檔路徑,預設 `./accounts.json` / `./apps.yaml` |
+| `ACCOUNTS_FILE` / `APPS_FILE` / `PERMISSION_FILE` | 設定檔路徑,預設 `./accounts.json` / `./apps.yaml` / `./premission.yml` |
 | `DISCORD_CLIENT_ID/SECRET/REDIRECT_URI` | 三項齊備才啟用 Discord 登入 |
 | `COOKIE_SECURE` | https 部署時設 true |
 | `TRUSTED_PROXIES` | 信任的反向代理(IP/CIDR),來源在名單內才採信 X-Forwarded-For |
+
+
+## 集中式授權
+
+`premission.yml` 管理 users、groups、每個 app 的 roles 與 permissions。UniEntry 在簽發 JWT 時會合併 user/group 的 app roles,遞迴展開 role includes,並把結果放進 `global_roles`、`app_roles`、`app_permissions` claims。
+
+`owner` / `admin` 可作為 UniEntry 管理頁權限來源,但 **owner 不會自動擁有所有 app permissions**;app 權限仍需透過 `app_roles` 明確設定,避免全域最高權限意外變成所有服務的萬用通行證。
+
+舊 JWT 只有 `username` / `login_type` / `sub` 時仍可驗證,只是 roles / permissions 會是空集合。
 
 ## 其他服務接入
 
@@ -76,8 +87,12 @@ mux.Handle("/", entryauth.Middleware(secret, entryauth.Options{
     Unauthorized: entryauth.RedirectTo("http://<入口IP>:8081/login"),
 })(pageHandler))
 
-// handler 內取登入者身分
-id, _ := entryauth.FromContext(r.Context())   // id.Username / id.Subject / id.LoginType
+// handler 內取登入者身分與授權
+id, _ := entryauth.FromContext(r.Context())
+if !id.HasAppPermission("mucast", "stream.listen") {
+    http.Error(w, "forbidden", http.StatusForbidden)
+    return
+}
 ```
 
 前提:各服務與本服務用同一個 host(同 IP、不同 port)存取,cookie 才會共享;

@@ -15,6 +15,7 @@ import (
 
 	"github.com/JonaWu05/UniEntry/entryauth"
 	"github.com/JonaWu05/UniEntry/internal/config"
+	"github.com/JonaWu05/UniEntry/internal/permission"
 )
 
 var testSecret = []byte("test-secret")
@@ -38,7 +39,7 @@ func newTestAuth(t *testing.T) *Auth {
 	}
 	cfg := &config.Config{JWTSecret: testSecret, JWTExpire: time.Hour}
 	// appURLs 模擬 apps.yaml 登記了 DocNest,供跨服務導回白名單測試
-	return New(cfg, accounts, nil, func() []string { return []string{"http://192.168.1.5:8080/"} })
+	return New(cfg, accounts, nil, nil, func() []string { return []string{"http://192.168.1.5:8080/"} })
 }
 
 // doLogin 執行一次登入請求。
@@ -95,8 +96,8 @@ func TestLogin_Success(t *testing.T) {
 func TestLogin_RedirectSanitize(t *testing.T) {
 	a := newTestAuth(t)
 	cases := []struct{ in, want string }{
-		{"//evil.com", "/"},                    // protocol-relative 拒絕
-		{"http://evil.com/", "/"},              // 未登記的絕對網址拒絕
+		{"//evil.com", "/"},       // protocol-relative 拒絕
+		{"http://evil.com/", "/"}, // 未登記的絕對網址拒絕
 		{"http://192.168.1.5:8080/doc?x=1", "http://192.168.1.5:8080/doc?x=1"}, // 登記過的服務放行
 	}
 	for _, c := range cases {
@@ -240,5 +241,49 @@ func TestChangeOwnPassword(t *testing.T) {
 	hash, _ := a.accounts.Lookup("alice")
 	if !checkPassword(hash, "new456") {
 		t.Error("新密碼應已生效")
+	}
+}
+
+func TestSignJWT_IncludesPermissionClaims(t *testing.T) {
+	a := newTestAuth(t)
+	policyPath := filepath.Join(t.TempDir(), "premission.yml")
+	if err := os.WriteFile(policyPath, []byte(`
+users:
+  - subject: local:alice
+    name: Alice Display
+    global_roles: [owner]
+    app_roles:
+      mucast: [admin]
+apps:
+  mucast:
+    roles:
+      listener:
+        permissions: [stream.listen]
+      admin:
+        includes: [listener]
+        permissions: [tracks.delete]
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	perms, err := permission.Load(policyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.permissions = perms
+
+	token, err := a.SignJWT("alice", "local", "local:alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := entryauth.ParseJWT(testSecret, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claims.Username != "Alice Display" {
+		t.Fatalf("display name should come from premission.yml, got %q", claims.Username)
+	}
+	id := entryauth.Identity{GlobalRoles: claims.GlobalRoles, AppRoles: claims.AppRoles, AppPermissions: claims.AppPermissions}
+	if !id.HasGlobalRole("owner") || !id.HasAppRole("mucast", "admin") || !id.HasAppPermission("mucast", "stream.listen") || !id.HasAppPermission("mucast", "tracks.delete") {
+		t.Fatalf("missing permission claims: %#v", claims)
 	}
 }

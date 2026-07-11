@@ -8,9 +8,36 @@ import (
 
 // Identity 為驗證通過後放入 request context 的登入者身分。
 type Identity struct {
-	Username  string // 顯示名稱
-	LoginType string // "local" | "discord"
-	Subject   string // 穩定身分鍵:local:<帳號> / discord:<ID>
+	Username       string              // 顯示名稱
+	LoginType      string              // "local" | "discord"
+	Subject        string              // 穩定身分鍵:local:<帳號> / discord:<ID>
+	GlobalRoles    []string            // 全域角色
+	AppRoles       map[string][]string // app id -> roles
+	AppPermissions map[string][]string // app id -> expanded permissions
+}
+
+// HasGlobalRole 判斷登入者是否具備指定全域角色。
+func (id Identity) HasGlobalRole(role string) bool {
+	return hasString(id.GlobalRoles, role)
+}
+
+// HasAppRole 判斷登入者是否在指定 app 具備指定角色。
+func (id Identity) HasAppRole(app, role string) bool {
+	return hasString(id.AppRoles[app], role)
+}
+
+// HasAppPermission 判斷登入者是否在指定 app 具備指定權限。
+func (id Identity) HasAppPermission(app, permission string) bool {
+	return hasString(id.AppPermissions[app], permission)
+}
+
+func hasString(list []string, target string) bool {
+	for _, item := range list {
+		if item == target {
+			return true
+		}
+	}
+	return false
 }
 
 // ctxKey 為 context key 的私有型別,避免與其他套件的 key 相撞。
@@ -82,9 +109,12 @@ func Middleware(secret []byte, opts Options) func(http.Handler) http.Handler {
 				return
 			}
 			id := Identity{
-				Username:  claims.Username,
-				LoginType: claims.LoginType,
-				Subject:   SubjectFromClaims(claims),
+				Username:       claims.Username,
+				LoginType:      claims.LoginType,
+				Subject:        SubjectFromClaims(claims),
+				GlobalRoles:    cloneList(claims.GlobalRoles),
+				AppRoles:       cloneMapList(claims.AppRoles),
+				AppPermissions: cloneMapList(claims.AppPermissions),
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, id)))
 		})

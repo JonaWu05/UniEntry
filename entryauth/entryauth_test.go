@@ -147,3 +147,61 @@ func TestMiddleware_PassesIdentity(t *testing.T) {
 		t.Errorf("Identity 錯誤: %+v", got)
 	}
 }
+
+func TestClaimsWithAuthz_RoundTripAndHelpers(t *testing.T) {
+	claims := NewClaimsWithAuthz("Jona", "local", "local:jona",
+		[]string{"owner"},
+		map[string][]string{"mucast": {"admin"}},
+		map[string][]string{"mucast": {"stream.listen"}},
+		time.Hour,
+	)
+	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseJWT(secret, tok)
+	if err != nil {
+		t.Fatalf("ParseJWT: %v", err)
+	}
+	if parsed.Username != "Jona" || parsed.GlobalRoles[0] != "owner" {
+		t.Fatalf("claims authz round trip failed: %#v", parsed)
+	}
+	id := Identity{
+		GlobalRoles:    parsed.GlobalRoles,
+		AppRoles:       parsed.AppRoles,
+		AppPermissions: parsed.AppPermissions,
+	}
+	if !id.HasGlobalRole("owner") || !id.HasAppRole("mucast", "admin") || !id.HasAppPermission("mucast", "stream.listen") {
+		t.Fatalf("helpers should see authz: %#v", id)
+	}
+	if id.HasAppPermission("docnest", "pages.write") {
+		t.Fatal("unexpected permission should be false")
+	}
+}
+
+func TestMiddleware_PassesAuthzIdentity(t *testing.T) {
+	claims := NewClaimsWithAuthz("Jona", "local", "local:jona",
+		[]string{"admin"},
+		map[string][]string{"docnest": {"editor"}},
+		map[string][]string{"docnest": {"pages.write"}},
+		time.Hour,
+	)
+	tok, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Identity
+	h := Middleware(secret, Options{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = FromContext(r.Context())
+	}))
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("Authorization", "Bearer "+tok)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("valid token should pass, got %d", w.Code)
+	}
+	if !got.HasGlobalRole("admin") || !got.HasAppRole("docnest", "editor") || !got.HasAppPermission("docnest", "pages.write") {
+		t.Fatalf("Identity missing authz: %#v", got)
+	}
+}

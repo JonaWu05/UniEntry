@@ -21,20 +21,31 @@ const CookieName = "auth_token"
 // Subject 與 Username 分離:Discord 顯示名稱可被使用者更改、也可能與本地帳號撞名,
 // 不適合當權限對應的 key。
 type Claims struct {
-	Username  string `json:"username"`
-	LoginType string `json:"login_type"`
-	Subject   string `json:"sub"`
+	Username       string              `json:"username"`
+	LoginType      string              `json:"login_type"`
+	Subject        string              `json:"sub"`
+	GlobalRoles    []string            `json:"global_roles,omitempty"`
+	AppRoles       map[string][]string `json:"app_roles,omitempty"`
+	AppPermissions map[string][]string `json:"app_permissions,omitempty"`
 	jwt.RegisteredClaims
 }
 
 // NewClaims 以標準欄位組出一份待簽發的 Claims,供簽發端(Portal)使用,
 // 使簽發與驗證共用同一個型別。
 func NewClaims(username, loginType, subject string, expire time.Duration) Claims {
+	return NewClaimsWithAuthz(username, loginType, subject, nil, nil, nil, expire)
+}
+
+// NewClaimsWithAuthz 以標準身分欄位與已展開的授權資料組出 Claims。
+func NewClaimsWithAuthz(username, loginType, subject string, globalRoles []string, appRoles, appPermissions map[string][]string, expire time.Duration) Claims {
 	now := time.Now()
 	return Claims{
-		Username:  username,
-		LoginType: loginType,
-		Subject:   subject,
+		Username:       username,
+		LoginType:      loginType,
+		Subject:        subject,
+		GlobalRoles:    cloneList(globalRoles),
+		AppRoles:       cloneMapList(appRoles),
+		AppPermissions: cloneMapList(appPermissions),
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(now.Add(expire)),
 			IssuedAt:  jwt.NewNumericDate(now),
@@ -67,6 +78,26 @@ func SubjectFromClaims(claims *Claims) string {
 		return claims.Subject
 	}
 	return claims.LoginType + ":" + claims.Username
+}
+
+func cloneList(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
+}
+
+func cloneMapList(in map[string][]string) map[string][]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string][]string, len(in))
+	for k, v := range in {
+		out[k] = cloneList(v)
+	}
+	return out
 }
 
 // ExtractToken 從請求取出 JWT:優先讀 Authorization: Bearer,其次讀認證 cookie;

@@ -12,7 +12,7 @@ import (
 // 中介層(entryauth.Middleware)只驗 JWT,管理權限一律在此再驗一次。
 func (a *Auth) adminGuard(w http.ResponseWriter, r *http.Request) (entryauth.Identity, bool) {
 	id, ok := entryauth.FromContext(r.Context())
-	if ok && a.accounts.IsAdmin(id.Subject) {
+	if ok && a.IsAdmin(id.Subject) {
 		return id, true
 	}
 	writeJSON(w, http.StatusForbidden, map[string]any{"error": "需要管理員權限"})
@@ -33,6 +33,12 @@ func (a *Auth) ReloadHandler(w http.ResponseWriter, r *http.Request) {
 	if a.reloadApps != nil {
 		if err := a.reloadApps(); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "工具清單重新載入失敗:" + err.Error()})
+			return
+		}
+	}
+	if a.permissions != nil {
+		if err := a.permissions.Reload(); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "權限設定重新載入失敗:" + err.Error()})
 			return
 		}
 	}

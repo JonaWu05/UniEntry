@@ -25,6 +25,7 @@ import (
 	"github.com/JonaWu05/UniEntry/internal/apps"
 	"github.com/JonaWu05/UniEntry/internal/auth"
 	"github.com/JonaWu05/UniEntry/internal/config"
+	"github.com/JonaWu05/UniEntry/internal/permission"
 )
 
 // statusWriter 包住 ResponseWriter 以捕捉回應狀態碼(供存取紀錄)。
@@ -93,7 +94,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	au := auth.New(cfg, accounts, appsReg.Reload, appsReg.URLs)
+	permissions, err := permission.Load(cfg.PermissionFile)
+	if err != nil {
+		slog.Error("載入權限設定檔失敗", "err", err)
+		os.Exit(1)
+	}
+
+	au := auth.New(cfg, accounts, permissions, appsReg.Reload, appsReg.URLs)
 
 	// ===== 頁面模板 =====
 	loginTpl := template.Must(template.ParseFiles("./web/login.html"))

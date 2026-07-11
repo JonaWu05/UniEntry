@@ -22,11 +22,12 @@ var discordEndpoint = oauth2.Endpoint{
 
 // Config 保存全部設定。由 Load() 一次建立並注入各服務。
 type Config struct {
-	AppTitle     string // 瀏覽器分頁標題與頁面大標
-	Host         string // 監聽位址(必為 localhost / 內網 IP)
-	Port         string // 監聽埠號
-	AccountsFile string // 帳號設定檔路徑(本地帳號 + Discord 白名單 + 管理員,可熱重載)
-	AppsFile     string // 工具清單設定檔路徑(可熱重載)
+	AppTitle       string // 瀏覽器分頁標題與頁面大標
+	Host           string // 監聽位址(必為 localhost / 內網 IP)
+	Port           string // 監聽埠號
+	AccountsFile   string // 帳號設定檔路徑(本地帳號 + Discord 白名單 + 管理員,可熱重載)
+	AppsFile       string // 工具清單設定檔路徑(可熱重載)
+	PermissionFile string // 權限設定檔路徑(可熱重載)
 
 	JWTSecret []byte         // 簽發 / 驗證 JWT 用的密鑰(與各依賴服務共用)
 	JWTExpire time.Duration  // JWT 有效期間
@@ -88,6 +89,10 @@ func Load() (*Config, error) {
 	c.AppsFile = strings.TrimSpace(os.Getenv("APPS_FILE"))
 	if c.AppsFile == "" {
 		c.AppsFile = "./apps.yaml"
+	}
+	c.PermissionFile = strings.TrimSpace(os.Getenv("PERMISSION_FILE"))
+	if c.PermissionFile == "" {
+		c.PermissionFile = "./premission.yml"
 	}
 
 	// Discord OAuth(選填):三個必要欄位都齊全才啟用

@@ -6,6 +6,7 @@ package auth
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/JonaWu05/UniEntry/entryauth"
 	"github.com/JonaWu05/UniEntry/internal/config"
+	"github.com/JonaWu05/UniEntry/internal/permission"
 )
 
 // ===== 登入速率限制(per-IP,防暴力破解)=====
@@ -28,8 +30,9 @@ type loginAttempt struct {
 
 // Auth 綁定設定與帳號設定,並持有登入限流狀態。
 type Auth struct {
-	cfg      *config.Config
-	accounts *Accounts
+	cfg         *config.Config
+	accounts    *Accounts
+	permissions *permission.Registry
 
 	// reloadApps 為管理員「重載設定」時一併重載工具清單的掛鉤(由 main 注入,
 	// 避免本套件依賴 internal/apps);nil 表示不重載。
@@ -46,12 +49,20 @@ type Auth struct {
 // New 建立 Auth;需要設定(JWT/Discord)、帳號設定(可熱重載)、
 // 工具清單重載掛鉤(供 /api/admin/reload 一併重載 apps.yaml,可為 nil)
 // 與已登記服務網址(供跨服務登入導回白名單,可為 nil)。
-func New(cfg *config.Config, accounts *Accounts, reloadApps func() error, appURLs func() []string) *Auth {
-	return &Auth{cfg: cfg, accounts: accounts, reloadApps: reloadApps, appURLs: appURLs, loginAttempts: map[string]*loginAttempt{}}
+func New(cfg *config.Config, accounts *Accounts, permissions *permission.Registry, reloadApps func() error, appURLs func() []string) *Auth {
+	return &Auth{cfg: cfg, accounts: accounts, permissions: permissions, reloadApps: reloadApps, appURLs: appURLs, loginAttempts: map[string]*loginAttempt{}}
 }
 
 // IsAdmin 判斷 subject 是否為管理員(轉呼叫帳號設定;供 main 組裝頁面守門)。
 func (a *Auth) IsAdmin(subject string) bool {
+	if a.permissions != nil {
+		authz := a.permissions.Resolve(subject)
+		for _, role := range authz.GlobalRoles {
+			if role == "owner" || role == "admin" {
+				return true
+			}
+		}
+	}
 	return a.accounts.IsAdmin(subject)
 }
 
@@ -60,7 +71,20 @@ func (a *Auth) IsAdmin(subject string) bool {
 // SignJWT 以指定的顯示名稱、登入方式與穩定身分鍵簽發一組 HS256 JWT。
 // Claims 型別與 entryauth 共用,確保簽發與驗證一致。
 func (a *Auth) SignJWT(username, loginType, subject string) (string, error) {
-	claims := entryauth.NewClaims(username, loginType, subject, a.cfg.JWTExpire)
+	displayName := username
+	var globalRoles []string
+	var appRoles map[string][]string
+	var appPermissions map[string][]string
+	if a.permissions != nil {
+		authz := a.permissions.Resolve(subject)
+		if authz.Name != "" {
+			displayName = authz.Name
+		}
+		globalRoles = authz.GlobalRoles
+		appRoles = authz.AppRoles
+		appPermissions = authz.AppPermissions
+	}
+	claims := entryauth.NewClaimsWithAuthz(displayName, loginType, subject, globalRoles, appRoles, appPermissions, a.cfg.JWTExpire)
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(a.cfg.JWTSecret)
 }
 
@@ -219,7 +243,7 @@ func (a *Auth) MeHandler(w http.ResponseWriter, r *http.Request) {
 		"username":   id.Username,
 		"login_type": id.LoginType,
 		"subject":    id.Subject,
-		"is_admin":   a.accounts.IsAdmin(id.Subject),
+		"is_admin":   a.IsAdmin(id.Subject),
 	})
 }
 
@@ -227,7 +251,8 @@ func (a *Auth) MeHandler(w http.ResponseWriter, r *http.Request) {
 // 需驗舊密碼。Discord 登入者無密碼,一律拒絕。
 func (a *Auth) ChangeOwnPasswordHandler(w http.ResponseWriter, r *http.Request) {
 	id, ok := entryauth.FromContext(r.Context())
-	if !ok || id.LoginType != "local" {
+	localUser, isLocal := strings.CutPrefix(id.Subject, "local:")
+	if !ok || id.LoginType != "local" || !isLocal || localUser == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "僅本地帳號可修改密碼"})
 		return
 	}
@@ -238,7 +263,7 @@ func (a *Auth) ChangeOwnPasswordHandler(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	hash, ok := a.accounts.Lookup(id.Username)
+	hash, ok := a.accounts.Lookup(localUser)
 	if !ok || !checkPassword(hash, req.OldPassword) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "舊密碼錯誤"})
 		return
@@ -248,7 +273,7 @@ func (a *Auth) ChangeOwnPasswordHandler(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	if err := a.accounts.SetPassword(id.Username, newHash); err != nil {
+	if err := a.accounts.SetPassword(localUser, newHash); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
