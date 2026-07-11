@@ -10,7 +10,7 @@
 
 ```
 瀏覽器 ── 登入(本地帳號 / Discord OAuth)──→ UniEntry(:8081)
-              簽發 JWT → auth_token cookie(HttpOnly、path=/,同 host 跨 port 共享)
+              簽發 JWT → auth_token cookie(HttpOnly、path=/;預設同 host 跨 port 共享,可用 COOKIE_DOMAIN 跨子網域)
                                    │
         ┌──────────────────────────┼──────────────────────────┐
         ↓                          ↓                          ↓
@@ -41,7 +41,7 @@
 cp .env.example .env                        # 填 JWT_SECRET(openssl rand -base64 32)
 cp accounts.example.json accounts.json      # 密碼 hash 用 go run ./cmd/hashpw '密碼' 產生
 cp apps.example.yaml apps.yaml              # 填入自己的工具清單
-cp premission.example.yml premission.yml    # 填入集中式角色與權限設定
+cp premission.example.json premission.json  # 填入集中式角色與權限設定
 
 # 2. 建置並啟動(預設 127.0.0.1:8081)
 make build
@@ -60,15 +60,16 @@ make run
 | `JWT_SECRET` | 必填;所有依賴本服務驗證的服務共用同一組 |
 | `HOST` / `PORT` | 監聽位址(僅接受 localhost / 內網 IP)/ 埠號,預設 `127.0.0.1:8081` |
 | `JWT_EXPIRE_HOURS` | JWT 有效期,預設 24 |
-| `ACCOUNTS_FILE` / `APPS_FILE` / `PERMISSION_FILE` | 設定檔路徑,預設 `./accounts.json` / `./apps.yaml` / `./premission.yml` |
+| `ACCOUNTS_FILE` / `APPS_FILE` / `PERMISSION_FILE` | 設定檔路徑,預設 `./accounts.json` / `./apps.yaml` / `./premission.json` |
 | `DISCORD_CLIENT_ID/SECRET/REDIRECT_URI` | 三項齊備才啟用 Discord 登入 |
 | `COOKIE_SECURE` | https 部署時設 true |
+| `COOKIE_DOMAIN` | 選填;認證 cookie 的共享父網域,如 `lab.home.arpa`;裸 IP 不可用 |
 | `TRUSTED_PROXIES` | 信任的反向代理(IP/CIDR),來源在名單內才採信 X-Forwarded-For |
 
 
 ## 集中式授權
 
-`premission.yml` 管理 users、groups、每個 app 的 roles 與 permissions。UniEntry 在簽發 JWT 時會合併 user/group 的 app roles,遞迴展開 role includes,並把結果放進 `global_roles`、`app_roles`、`app_permissions` claims。
+`premission.json` 管理 users、groups、每個 app 的 roles 與 permissions。UniEntry 在簽發 JWT 時會合併 user/group 的 app roles,遞迴展開 role includes,並把結果放進 `global_roles`、`app_roles`、`app_permissions` claims。
 
 `owner` / `admin` 可作為 UniEntry 管理頁權限來源,但 **owner 不會自動擁有所有 app permissions**;app 權限仍需透過 `app_roles` 明確設定,避免全域最高權限意外變成所有服務的萬用通行證。
 
@@ -95,8 +96,12 @@ if !id.HasAppPermission("mucast", "stream.listen") {
 }
 ```
 
-前提:各服務與本服務用同一個 host(同 IP、不同 port)存取,cookie 才會共享;
-服務網址需登記在 apps.yaml(兼作登入導回白名單)。
+Cookie 共享有兩種安全部署方式:
+
+- **同 host 不同 port**:例如都用 `http://172.24.15.21:<port>` 存取,host-only cookie 會共享。
+- **不同內網主機**:不要用裸 IP。請建立共同父網域的 DNS 名稱,例如 `unientry.lab.home.arpa`、`mucast.lab.home.arpa`,並設定 `COOKIE_DOMAIN=lab.home.arpa`。瀏覽器不支援用 cookie domain 在不同 IP literal 之間共享登入。
+
+服務網址仍需登記在 apps.yaml(兼作登入導回白名單)。
 
 ## 開發
 

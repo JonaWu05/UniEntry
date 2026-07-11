@@ -93,6 +93,19 @@ func TestLogin_Success(t *testing.T) {
 	}
 }
 
+func TestAuthCookie_Domain(t *testing.T) {
+	a := newTestAuth(t)
+	a.cfg.CookieDomain = "lab.home.arpa"
+	c := a.authCookie("token", 3600)
+	if c.Domain != "lab.home.arpa" {
+		t.Fatalf("cookie domain 應為 lab.home.arpa,得到 %q", c.Domain)
+	}
+	clear := a.authCookie("", -1)
+	if clear.Domain != "lab.home.arpa" || clear.MaxAge != -1 {
+		t.Fatalf("清除 cookie 應使用同一 domain 且 MaxAge=-1,得到 %+v", clear)
+	}
+}
+
 func TestLogin_RedirectSanitize(t *testing.T) {
 	a := newTestAuth(t)
 	cases := []struct{ in, want string }{

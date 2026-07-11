@@ -13,6 +13,7 @@ func setBaseEnv(t *testing.T) {
 	t.Setenv("HOST", "")
 	t.Setenv("PORT", "")
 	t.Setenv("TRUSTED_PROXIES", "")
+	t.Setenv("COOKIE_DOMAIN", "")
 }
 
 func TestLoad_RequiresJWTSecret(t *testing.T) {
@@ -91,5 +92,25 @@ func TestTrustedProxies(t *testing.T) {
 	t.Setenv("TRUSTED_PROXIES", "not-an-ip")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") {
 		t.Errorf("非法 TRUSTED_PROXIES 應拒絕啟動,得到 %v", err)
+	}
+}
+
+func TestCookieDomain(t *testing.T) {
+	setBaseEnv(t)
+	t.Setenv("COOKIE_DOMAIN", ".lab.home.arpa")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.CookieDomain != "lab.home.arpa" {
+		t.Fatalf("COOKIE_DOMAIN 應正規化為 lab.home.arpa,得到 %q", c.CookieDomain)
+	}
+
+	for _, domain := range []string{"172.24.15.21", "localhost", "lab.home.arpa:8081", "https://lab.home.arpa"} {
+		setBaseEnv(t)
+		t.Setenv("COOKIE_DOMAIN", domain)
+		if _, err := Load(); err == nil {
+			t.Errorf("COOKIE_DOMAIN=%q 應拒絕", domain)
+		}
 	}
 }

@@ -37,6 +37,10 @@ type Config struct {
 	// 反向代理終止 TLS 時無法自動判斷,故以設定驅動;正式 https 部署應設 true。
 	CookieSecure bool
 
+	// CookieDomain:認證 cookie 的 Domain 屬性。留空時為 host-only cookie;
+	// 設為內網 DNS 父網域(如 lab.home.arpa)時,可讓不同子網域服務共享登入 cookie。
+	CookieDomain string
+
 	// TrustedProxies:信任的反向代理(IP/CIDR)。請求的 RemoteAddr 在名單內時,
 	// 才採信 X-Forwarded-For 作為客戶端 IP(供登入限流);預設不信任任何代理。
 	trustedProxies []*net.IPNet
@@ -110,8 +114,12 @@ func Load() (*Config, error) {
 	}
 
 	c.CookieSecure = parseBoolEnv("COOKIE_SECURE")
-
 	var err error
+	c.CookieDomain, err = parseCookieDomain(os.Getenv("COOKIE_DOMAIN"))
+	if err != nil {
+		return nil, err
+	}
+
 	c.trustedProxies, err = parseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
 	if err != nil {
 		return nil, err
@@ -164,6 +172,25 @@ func parseBoolEnv(key string) bool {
 		return true
 	}
 	return false
+}
+
+// parseCookieDomain 驗證認證 cookie 的 Domain 屬性。空字串代表 host-only cookie。
+// 注意:瀏覽器不支援用 Domain 在不同 IP 之間共享 cookie;跨機器請使用共同父網域。
+func parseCookieDomain(raw string) (string, error) {
+	domain := strings.Trim(strings.TrimSpace(raw), ".")
+	if domain == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(domain, ":/\\ \t\n\r") {
+		return "", fmt.Errorf("COOKIE_DOMAIN %q 不可包含 scheme、port、路徑或空白", raw)
+	}
+	if net.ParseIP(domain) != nil {
+		return "", fmt.Errorf("COOKIE_DOMAIN %q 是 IP;瀏覽器無法用 cookie domain 跨 IP 分享登入,請改用內網 DNS 網域", raw)
+	}
+	if !strings.Contains(domain, ".") {
+		return "", fmt.Errorf("COOKIE_DOMAIN %q 不是可共享的父網域;請使用例如 lab.home.arpa", raw)
+	}
+	return strings.ToLower(domain), nil
 }
 
 // parseTrustedProxies 解析 TRUSTED_PROXIES(逗號分隔的 IP 或 CIDR)為網段清單。

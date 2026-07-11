@@ -94,28 +94,31 @@ func (a *Auth) SignJWT(username, loginType, subject string) (string, error) {
 // path=/ 讓同 host 的其他 port / 子路徑服務都收得到;
 // SameSite=Lax:同站導覽與直接開網址/書籤的 top-level GET 會帶上,跨站非 GET 不帶。
 func (a *Auth) setAuthCookie(w http.ResponseWriter, token string) {
-	http.SetCookie(w, &http.Cookie{
+	c := a.authCookie(token, int(a.cfg.JWTExpire.Seconds()))
+	http.SetCookie(w, &c)
+}
+
+// authCookie 建立認證 cookie。CookieDomain 留空時為 host-only;有設定時可跨同父網域子服務共享。
+func (a *Auth) authCookie(value string, maxAge int) http.Cookie {
+	c := http.Cookie{
 		Name:     entryauth.CookieName,
-		Value:    token,
-		MaxAge:   int(a.cfg.JWTExpire.Seconds()),
+		Value:    value,
+		MaxAge:   maxAge,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   a.cfg.CookieSecure,
-	})
+	}
+	if a.cfg.CookieDomain != "" {
+		c.Domain = a.cfg.CookieDomain
+	}
+	return c
 }
 
 // clearAuthCookie 清除認證 cookie(登出時呼叫;HttpOnly cookie 前端 JS 無法自行刪除)。
 func (a *Auth) clearAuthCookie(w http.ResponseWriter) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     entryauth.CookieName,
-		Value:    "",
-		MaxAge:   -1,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   a.cfg.CookieSecure,
-	})
+	c := a.authCookie("", -1)
+	http.SetCookie(w, &c)
 }
 
 // ===== 登入限流 =====
