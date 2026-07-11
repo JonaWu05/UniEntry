@@ -1,0 +1,275 @@
+package auth
+
+import (
+	"log/slog"
+	"net/http"
+	"sort"
+
+	"github.com/JonaWu05/UniEntry/entryauth"
+)
+
+// adminGuard 確認呼叫者為管理員,並回傳其身分;否則回 403。
+// 中介層(entryauth.Middleware)只驗 JWT,管理權限一律在此再驗一次。
+func (a *Auth) adminGuard(w http.ResponseWriter, r *http.Request) (entryauth.Identity, bool) {
+	id, ok := entryauth.FromContext(r.Context())
+	if ok && a.accounts.IsAdmin(id.Subject) {
+		return id, true
+	}
+	writeJSON(w, http.StatusForbidden, map[string]any{"error": "需要管理員權限"})
+	return entryauth.Identity{}, false
+}
+
+// ReloadHandler 處理 POST /api/admin/reload:重新載入帳號設定與工具清單(免重啟)。
+// 任一檔解析失敗即回 400 並保留原有設定。
+func (a *Auth) ReloadHandler(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.adminGuard(w, r)
+	if !ok {
+		return
+	}
+	if err := a.accounts.Reload(); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "帳號設定重新載入失敗:" + err.Error()})
+		return
+	}
+	if a.reloadApps != nil {
+		if err := a.reloadApps(); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "工具清單重新載入失敗:" + err.Error()})
+			return
+		}
+	}
+	slog.Info("設定已由管理員手動重新載入", "by", id.Username)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+// OverviewHandler 處理 GET /api/admin/overview:回傳帳號 / 白名單 / 管理員總覽(不含任何密碼 hash)。
+func (a *Auth) OverviewHandler(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.adminGuard(w, r); !ok {
+		return
+	}
+
+	locals := a.accounts.LocalUsernames()
+	sort.Strings(locals)
+
+	dlist := a.accounts.DiscordList()
+	sort.Slice(dlist, func(i, j int) bool { return dlist[i].ID < dlist[j].ID })
+	discordOut := make([]map[string]any, 0, len(dlist))
+	for _, d := range dlist {
+		discordOut = append(discordOut, map[string]any{"id": d.ID, "label": d.Label})
+	}
+
+	admins := a.accounts.AdminSubjects()
+	sort.Strings(admins)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"local":   locals,
+		"discord": discordOut,
+		"admins":  admins,
+	})
+}
+
+// CreateUserHandler 處理 POST /api/admin/user/create:新增本地帳號。
+func (a *Auth) CreateUserHandler(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.adminGuard(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := ValidateUsername(req.Username); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	hash, err := HashPassword(req.Password)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	if err := a.accounts.CreateUser(req.Username, hash); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	slog.Info("管理員新增本地帳號", "by", id.Username, "user", req.Username)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+// SetUserPasswordHandler 處理 POST /api/admin/user/password:管理員重設某本地帳號密碼。
+func (a *Auth) SetUserPasswordHandler(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.adminGuard(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	hash, err := HashPassword(req.Password)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	if err := a.accounts.SetPassword(req.Username, hash); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	slog.Info("管理員重設帳號密碼", "by", id.Username, "user", req.Username)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+// DeleteUserHandler 處理 POST /api/admin/user/delete:刪除本地帳號。
+// 自我保護:不可刪除自己(避免把自己鎖在外面);
+// 若該帳號是「最後一位管理員」也拒絕(刪除會連帶移除其管理員身分,造成鎖死)。
+func (a *Auth) DeleteUserHandler(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.adminGuard(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	subject := "local:" + req.Username
+	if subject == id.Subject {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不可刪除自己的帳號"})
+		return
+	}
+	if a.accounts.IsAdmin(subject) && len(a.accounts.AdminSubjects()) <= 1 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不可刪除最後一位管理員的帳號"})
+		return
+	}
+	if err := a.accounts.DeleteUser(req.Username); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	slog.Info("管理員刪除本地帳號", "by", id.Username, "user", req.Username)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+// AddDiscordHandler 處理 POST /api/admin/discord/add:加入 Discord 登入白名單(label 為選填備註)。
+func (a *Auth) AddDiscordHandler(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.adminGuard(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		ID    string `json:"id"`
+		Label string `json:"label"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := a.accounts.AddDiscord(req.ID, req.Label); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	slog.Info("管理員新增 Discord 白名單", "by", id.Username, "id", req.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+// SetDiscordLabelHandler 處理 POST /api/admin/discord/label:更新某 Discord 白名單項目的顯示備註。
+func (a *Auth) SetDiscordLabelHandler(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.adminGuard(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		ID    string `json:"id"`
+		Label string `json:"label"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := a.accounts.SetDiscordLabel(req.ID, req.Label); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	slog.Info("管理員更新 Discord 備註", "by", id.Username, "id", req.ID, "label", req.Label)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+// RemoveDiscordHandler 處理 POST /api/admin/discord/remove:移出 Discord 登入白名單。
+// 自我保護:不可移除自己;若該 ID 是最後一位管理員也拒絕(移除白名單會連帶移除管理員身分)。
+func (a *Auth) RemoveDiscordHandler(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.adminGuard(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		ID string `json:"id"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	subject := "discord:" + req.ID
+	if subject == id.Subject {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不可移除自己"})
+		return
+	}
+	if a.accounts.IsAdmin(subject) && len(a.accounts.AdminSubjects()) <= 1 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不可移除最後一位管理員"})
+		return
+	}
+	if err := a.accounts.RemoveDiscord(req.ID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	slog.Info("管理員移除 Discord 白名單", "by", id.Username, "id", req.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+// AddAdminHandler 處理 POST /api/admin/admin/add:把 subject 身分鍵加入管理員名單。
+func (a *Auth) AddAdminHandler(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.adminGuard(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Subject string `json:"subject"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := a.accounts.AddAdmin(req.Subject); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	slog.Info("管理員新增管理員", "by", id.Username, "subject", req.Subject)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+// RemoveAdminHandler 處理 POST /api/admin/admin/remove:把 subject 移出管理員名單。
+// 自我保護:不可把自己移出、不可移除最後一位管理員(避免鎖死)。
+func (a *Auth) RemoveAdminHandler(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.adminGuard(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Subject string `json:"subject"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.Subject == id.Subject {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不可把自己移出管理員名單"})
+		return
+	}
+	if len(a.accounts.AdminSubjects()) <= 1 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不可移除最後一位管理員"})
+		return
+	}
+	if err := a.accounts.RemoveAdmin(req.Subject); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	slog.Info("管理員移除管理員", "by", id.Username, "subject", req.Subject)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}

@@ -1,0 +1,108 @@
+/* UniEntry 共用樣式(登入頁 / 首頁 / 管理頁) */
+:root {
+  --bg: #0f1115;
+  --panel: #1a1d24;
+  --panel-2: #22262f;
+  --border: #2e333d;
+  --text: #e6e9ef;
+  --muted: #9aa3b2;
+  --accent: #4f8cff;
+  --accent-2: #3a6fd8;
+  --danger: #e05555;
+  --ok: #3dba6f;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+/* ===== 頂欄 ===== */
+.topbar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 14px 24px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.topbar h1 { font-size: 18px; margin: 0; flex: 1; }
+.topbar .user { color: var(--muted); font-size: 14px; }
+.topbar button, .btn {
+  background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 14px; font-size: 14px; cursor: pointer;
+}
+.topbar button:hover, .btn:hover { border-color: var(--accent); }
+
+.container { max-width: 960px; margin: 32px auto; padding: 0 20px; }
+
+/* ===== 登入頁 ===== */
+.login-wrap {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 100vh;
+}
+.login-card {
+  width: 340px; padding: 32px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+}
+.login-card h1 { font-size: 22px; margin: 0 0 24px; text-align: center; }
+.login-card label { display: block; font-size: 13px; color: var(--muted); margin: 14px 0 4px; }
+.login-card input {
+  width: 100%; padding: 9px 12px; font-size: 15px;
+  background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px;
+}
+.login-card input:focus { outline: none; border-color: var(--accent); }
+.login-card .submit {
+  width: 100%; margin-top: 22px; padding: 10px;
+  background: var(--accent); color: #fff; border: none; border-radius: 6px;
+  font-size: 15px; cursor: pointer;
+}
+.login-card .submit:hover { background: var(--accent-2); }
+.login-card .discord {
+  width: 100%; margin-top: 12px; padding: 10px;
+  display: block; text-align: center;
+  background: #5865f2; color: #fff; border-radius: 6px; font-size: 15px;
+}
+.login-card .discord:hover { text-decoration: none; filter: brightness(1.1); }
+.error { color: var(--danger); font-size: 14px; margin-top: 12px; min-height: 1.2em; }
+.ok-msg { color: var(--ok); font-size: 14px; margin-top: 12px; }
+
+/* ===== 首頁工具清單 ===== */
+.app-grid {
+  display: grid; gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+.app-card {
+  display: block; padding: 20px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  color: var(--text);
+}
+.app-card:hover { border-color: var(--accent); text-decoration: none; }
+.app-card .icon { font-size: 28px; }
+.app-card h2 { font-size: 17px; margin: 10px 0 6px; }
+.app-card p { font-size: 14px; color: var(--muted); margin: 0; }
+.empty { color: var(--muted); text-align: center; margin-top: 48px; }
+
+/* ===== 管理頁 ===== */
+section.panel {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  padding: 20px 24px; margin-bottom: 24px;
+}
+section.panel h2 { font-size: 16px; margin: 0 0 14px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+th { color: var(--muted); font-weight: 500; }
+td .btn { padding: 3px 10px; font-size: 13px; margin-right: 6px; }
+td .btn.danger { color: var(--danger); }
+.form-row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.form-row input, .form-row select {
+  padding: 7px 10px; font-size: 14px;
+  background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px;
+}
+.form-row .btn.primary { background: var(--accent); color: #fff; border: none; }

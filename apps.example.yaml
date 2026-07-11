@@ -1,0 +1,14 @@
+# 複製本檔為 apps.yaml。
+# name/desc/url 必填,icon 選填;allow 選填(subject 清單,省略 = 所有登入者可見)。
+# 修改後由管理頁「重載設定」熱重載。
+apps:
+  - name: DocNest
+    desc: 文件協作編輯器
+    url: http://172.24.15.21:8080/
+    icon: "📝"
+
+  - name: muCast
+    desc: 內網音樂電台
+    url: http://172.24.15.21:8000/
+    icon: "🎵"
+    allow: ["local:alice", "discord:123456789012345678"]

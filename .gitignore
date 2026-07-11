@@ -1,0 +1,14 @@
+# 建置產物
+/bin/
+
+# 內部紀錄
+/docs/progress/
+
+# 本機實際設定(含密鑰/密碼 hash),只進版控 example 檔
+.env
+/accounts.json
+/apps.yaml
+
+# 編輯器 / 系統雜物
+.DS_Store
+*.swp

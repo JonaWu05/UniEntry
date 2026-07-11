@@ -1,0 +1,91 @@
+# UniEntry — 集中式登入中心
+
+自架服務的統一入口:登入一次,首頁列出所有內網工具;同時作為集中式登入中心(IdP),
+帳號管理與 JWT 簽發都在這裡,其他服務只驗證、不簽發。
+**僅供內網使用**:服務拒絕綁定非內網位址。
+
+> 自用練習專案,開發測試中,介面與設定格式仍可能變動。
+
+## 架構
+
+```
+瀏覽器 ── 登入(本地帳號 / Discord OAuth)──→ UniEntry(:8081)
+              簽發 JWT → auth_token cookie(HttpOnly、path=/,同 host 跨 port 共享)
+                                   │
+        ┌──────────────────────────┼──────────────────────────┐
+        ↓                          ↓                          ↓
+   DocNest(:8080)            muCast(:8000)              未來工具
+   import entryauth 驗證     import entryauth 驗證      或反向代理 forward_auth
+                                                        (GET /api/verify)
+```
+
+- 「你是誰」歸這裡,「你能做什麼」留在各服務;身分鍵格式 `local:<帳號>` / `discord:<Discord ID>`。
+- [entryauth](entryauth/) 為可被其他 Go 專案 import 的共用驗證套件(標準庫 + golang-jwt),
+  與本服務共用同一組 `JWT_SECRET`。
+
+## 功能
+
+- **本地帳號登入**(bcrypt)+ **Discord OAuth 白名單登入**,per-IP 登入限流
+- **首頁工具清單**:apps.yaml 設定名稱/說明/連結,可依 subject 限制可見性
+- **帳號管理頁**:管理員增刪帳號、Discord 白名單、管理員名單,熱重載設定(免重啟)
+- **`GET /api/verify`**:給反向代理 forward_auth / auth_request 用的驗證端點
+- 登入後 `?redirect=` 導回原網頁(站內路徑或 apps.yaml 登記過的服務網址)
+
+## 快速開始
+
+需求:Go 1.26+(amd64)。
+
+```bash
+# 1. 建立設定檔
+cp .env.example .env                        # 填 JWT_SECRET(openssl rand -base64 32)
+cp accounts.example.json accounts.json      # 密碼 hash 用 go run ./cmd/hashpw '密碼' 產生
+cp apps.example.yaml apps.yaml              # 填入自己的工具清單
+
+# 2. 建置並啟動(預設 127.0.0.1:8081)
+make build
+make run
+```
+
+第一個管理員:在 accounts.json 的 `admins` 填入自己的 subject(如 `local:alice`),
+之後的帳號都可以在 `/admin` 頁面管理。
+
+## 設定
+
+環境變數(`.env`):
+
+| 變數 | 說明 |
+|---|---|
+| `JWT_SECRET` | 必填;所有依賴本服務驗證的服務共用同一組 |
+| `HOST` / `PORT` | 監聽位址(僅接受 localhost / 內網 IP)/ 埠號,預設 `127.0.0.1:8081` |
+| `JWT_EXPIRE_HOURS` | JWT 有效期,預設 24 |
+| `ACCOUNTS_FILE` / `APPS_FILE` | 設定檔路徑,預設 `./accounts.json` / `./apps.yaml` |
+| `DISCORD_CLIENT_ID/SECRET/REDIRECT_URI` | 三項齊備才啟用 Discord 登入 |
+| `COOKIE_SECURE` | https 部署時設 true |
+| `TRUSTED_PROXIES` | 信任的反向代理(IP/CIDR),來源在名單內才採信 X-Forwarded-For |
+
+## 其他服務接入
+
+```go
+import "github.com/JonaWu05/UniEntry/entryauth"
+
+// API:驗證失敗回 401
+mux.Handle("/api/", entryauth.Middleware(secret, entryauth.Options{})(apiHandler))
+
+// 頁面:未登入導向入口登入頁,登入後自動導回
+mux.Handle("/", entryauth.Middleware(secret, entryauth.Options{
+    Unauthorized: entryauth.RedirectTo("http://<入口IP>:8081/login"),
+})(pageHandler))
+
+// handler 內取登入者身分
+id, _ := entryauth.FromContext(r.Context())   // id.Username / id.Subject / id.LoginType
+```
+
+前提:各服務與本服務用同一個 host(同 IP、不同 port)存取,cookie 才會共享;
+服務網址需登記在 apps.yaml(兼作登入導回白名單)。
+
+## 開發
+
+```bash
+make test    # 單元測試
+make tidy    # go mod tidy
+```

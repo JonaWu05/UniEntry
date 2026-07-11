@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>帳號管理 — {{.Title}}</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>帳號管理</h1>
+  <span class="user">{{.Username}}</span>
+  <a class="btn" href="/">回首頁</a>
+  <button id="reload">重載設定</button>
+  <button id="logout">登出</button>
+</header>
+<main class="container">
+  <div class="error" id="error"></div>
+  <div class="ok-msg" id="ok"></div>
+
+  <section class="panel">
+    <h2>本地帳號</h2>
+    <table>
+      <thead><tr><th>帳號</th><th>身分鍵</th><th style="width:220px">操作</th></tr></thead>
+      <tbody id="local-body"></tbody>
+    </table>
+    <div class="form-row">
+      <input id="new-user" placeholder="新帳號名稱">
+      <input id="new-pass" type="password" placeholder="密碼">
+      <button class="btn primary" id="create-user">新增帳號</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Discord 登入白名單</h2>
+    <table>
+      <thead><tr><th>Discord ID</th><th>備註</th><th style="width:220px">操作</th></tr></thead>
+      <tbody id="discord-body"></tbody>
+    </table>
+    <div class="form-row">
+      <input id="new-did" placeholder="Discord User ID">
+      <input id="new-dlabel" placeholder="備註(選填)">
+      <button class="btn primary" id="add-discord">加入白名單</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>管理員</h2>
+    <table>
+      <thead><tr><th>身分鍵</th><th style="width:120px">操作</th></tr></thead>
+      <tbody id="admin-body"></tbody>
+    </table>
+    <div class="form-row">
+      <input id="new-admin" placeholder="local:帳號 或 discord:ID" style="min-width:260px">
+      <button class="btn primary" id="add-admin">加入管理員</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>修改自己的密碼</h2>
+    <div class="form-row">
+      <input id="old-pass" type="password" placeholder="舊密碼">
+      <input id="new-own-pass" type="password" placeholder="新密碼">
+      <button class="btn primary" id="change-pass">修改密碼</button>
+    </div>
+  </section>
+</main>
+<script>
+const errEl = document.getElementById('error');
+const okEl = document.getElementById('ok');
+
+// POST 一律 JSON;失敗把錯誤訊息顯示在頂部
+async function api(path, body, method = 'POST') {
+  errEl.textContent = ''; okEl.textContent = '';
+  const opts = { method, headers: { 'Content-Type': 'application/json' } };
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  const res = await fetch(path, opts);
+  const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
+  if (!res.ok) { errEl.textContent = data.error || ('操作失敗(' + res.status + ')'); throw new Error(); }
+  return data;
+}
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function refresh() {
+  const d = await api('/api/admin/overview', undefined, 'GET');
+  document.getElementById('local-body').innerHTML = d.local.map(u => `
+    <tr><td>${esc(u)}</td><td>local:${esc(u)}</td><td>
+      <button class="btn" onclick="resetPass('${esc(u)}')">重設密碼</button>
+      <button class="btn danger" onclick="delUser('${esc(u)}')">刪除</button>
+    </td></tr>`).join('') || '<tr><td colspan="3">(無)</td></tr>';
+  document.getElementById('discord-body').innerHTML = d.discord.map(x => `
+    <tr><td>${esc(x.id)}</td><td>${esc(x.label || '')}</td><td>
+      <button class="btn" onclick="setLabel('${esc(x.id)}')">改備註</button>
+      <button class="btn danger" onclick="delDiscord('${esc(x.id)}')">移除</button>
+    </td></tr>`).join('') || '<tr><td colspan="3">(無)</td></tr>';
+  document.getElementById('admin-body').innerHTML = d.admins.map(s => `
+    <tr><td>${esc(s)}</td><td>
+      <button class="btn danger" onclick="delAdmin('${esc(s)}')">移除</button>
+    </td></tr>`).join('') || '<tr><td colspan="2">(無)</td></tr>';
+}
+function done(msg) { okEl.textContent = msg; refresh(); }
+
+window.resetPass = async (u) => {
+  const p = prompt('輸入「' + u + '」的新密碼:');
+  if (!p) return;
+  await api('/api/admin/user/password', { username: u, password: p }); done('已重設密碼');
+};
+window.delUser = async (u) => {
+  if (!confirm('確定刪除帳號「' + u + '」?')) return;
+  await api('/api/admin/user/delete', { username: u }); done('已刪除帳號');
+};
+window.setLabel = async (id) => {
+  const l = prompt('輸入新的備註:');
+  if (l === null) return;
+  await api('/api/admin/discord/label', { id, label: l }); done('已更新備註');
+};
+window.delDiscord = async (id) => {
+  if (!confirm('確定把 ' + id + ' 移出白名單?')) return;
+  await api('/api/admin/discord/remove', { id }); done('已移除');
+};
+window.delAdmin = async (s) => {
+  if (!confirm('確定把 ' + s + ' 移出管理員?')) return;
+  await api('/api/admin/admin/remove', { subject: s }); done('已移除管理員');
+};
+
+document.getElementById('create-user').onclick = async () => {
+  await api('/api/admin/user/create', {
+    username: document.getElementById('new-user').value.trim(),
+    password: document.getElementById('new-pass').value,
+  });
+  document.getElementById('new-user').value = ''; document.getElementById('new-pass').value = '';
+  done('已新增帳號');
+};
+document.getElementById('add-discord').onclick = async () => {
+  await api('/api/admin/discord/add', {
+    id: document.getElementById('new-did').value.trim(),
+    label: document.getElementById('new-dlabel').value.trim(),
+  });
+  document.getElementById('new-did').value = ''; document.getElementById('new-dlabel').value = '';
+  done('已加入白名單');
+};
+document.getElementById('add-admin').onclick = async () => {
+  await api('/api/admin/admin/add', { subject: document.getElementById('new-admin').value.trim() });
+  document.getElementById('new-admin').value = '';
+  done('已加入管理員');
+};
+document.getElementById('change-pass').onclick = async () => {
+  await api('/api/me/password', {
+    old_password: document.getElementById('old-pass').value,
+    new_password: document.getElementById('new-own-pass').value,
+  });
+  document.getElementById('old-pass').value = ''; document.getElementById('new-own-pass').value = '';
+  done('已修改密碼');
+};
+document.getElementById('reload').onclick = async () => {
+  await api('/api/admin/reload', {}); done('設定已重新載入');
+};
+document.getElementById('logout').onclick = async () => {
+  await fetch('/api/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+  location.href = '/login';
+};
+
+refresh().catch(() => {});
+</script>
+</body>
+</html>

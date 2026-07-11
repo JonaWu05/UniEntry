@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>{{.Title}}</h1>
+  <span class="user">{{.Username}}</span>
+  {{if .IsAdmin}}<a class="btn" href="/admin">管理</a>{{end}}
+  <button id="logout">登出</button>
+</header>
+<main class="container">
+  {{if .Apps}}
+  <div class="app-grid">
+    {{range .Apps}}
+    <a class="app-card" href="{{.URL}}">
+      {{if .Icon}}<div class="icon">{{.Icon}}</div>{{end}}
+      <h2>{{.Name}}</h2>
+      <p>{{.Desc}}</p>
+    </a>
+    {{end}}
+  </div>
+  {{else}}
+  <p class="empty">目前沒有可用的工具。{{if .IsAdmin}}請在 apps.yaml 加入工具後,到管理頁按「重載設定」。{{end}}</p>
+  {{end}}
+</main>
+<script>
+document.getElementById('logout').addEventListener('click', async () => {
+  await fetch('/api/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+  location.href = '/login';
+});
+</script>
+</body>
+</html>
