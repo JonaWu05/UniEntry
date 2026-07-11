@@ -92,7 +92,7 @@ func Load() (*Config, error) {
 	}
 	c.PermissionFile = strings.TrimSpace(os.Getenv("PERMISSION_FILE"))
 	if c.PermissionFile == "" {
-		c.PermissionFile = "./premission.yml"
+		c.PermissionFile = "./premission.json"
 	}
 
 	// Discord OAuth(選填):三個必要欄位都齊全才啟用

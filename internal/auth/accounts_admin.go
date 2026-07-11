@@ -14,8 +14,25 @@ import (
 // maxUsernameLen 為本地帳號名稱長度上限(避免異常長的輸入)。
 const maxUsernameLen = 64
 
-// ValidateUsername 檢查本地帳號名稱是否合法:非空、長度合理、且不含冒號
-// (冒號用於身分鍵命名空間 local:/discord:,帳號名含冒號會破壞比對)。
+// hasUnsafeRune 判斷字串是否含控制字元或 HTML/JS context 的危險字元。
+// 這些值最終會被前端管理頁塞進 innerHTML,雖已改用 data-* 屬性 + 事件委派根除
+// XSS,仍在此收緊字元集作縱深防禦(避免哪天前端改寫又踩回字串拼接的坑)。
+func hasUnsafeRune(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f { // 控制字元
+			return true
+		}
+		switch r {
+		case '<', '>', '"', '\'', '&', '\\', '`':
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateUsername 檢查本地帳號名稱是否合法:非空、長度合理、不含冒號
+// (冒號用於身分鍵命名空間 local:/discord:,帳號名含冒號會破壞比對),
+// 且不含控制字元或 HTML/JS 危險字元。
 func ValidateUsername(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -27,19 +44,40 @@ func ValidateUsername(name string) error {
 	if strings.ContainsAny(name, ":") {
 		return fmt.Errorf("帳號名稱不可含冒號")
 	}
+	if hasUnsafeRune(name) {
+		return fmt.Errorf("帳號名稱含不允許的字元")
+	}
 	return nil
 }
 
-// ValidateSubject 檢查管理員身分鍵格式:必須是 local:<帳號> 或 discord:<ID>。
-func ValidateSubject(subject string) error {
-	rest, ok := strings.CutPrefix(subject, "local:")
-	if !ok {
-		rest, ok = strings.CutPrefix(subject, "discord:")
+// ValidateDiscordID 檢查 Discord User ID 格式:Discord snowflake 為純數字,
+// 限定數字既符合實際格式,也徹底排除注入用的特殊字元。
+func ValidateDiscordID(id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("Discord User ID 不可為空")
 	}
-	if !ok || strings.TrimSpace(rest) == "" {
-		return fmt.Errorf("身分鍵格式錯誤,須為 local:<帳號> 或 discord:<ID>:%s", subject)
+	if len(id) > 32 {
+		return fmt.Errorf("Discord User ID 過長")
+	}
+	for _, r := range id {
+		if r < '0' || r > '9' {
+			return fmt.Errorf("Discord User ID 只能是數字")
+		}
 	}
 	return nil
+}
+
+// ValidateSubject 檢查管理員身分鍵格式:必須是 local:<帳號> 或 discord:<ID>,
+// 且 <帳號> / <ID> 部分各自符合對應的字元規則。
+func ValidateSubject(subject string) error {
+	if rest, ok := strings.CutPrefix(subject, "local:"); ok {
+		return ValidateUsername(rest)
+	}
+	if rest, ok := strings.CutPrefix(subject, "discord:"); ok {
+		return ValidateDiscordID(rest)
+	}
+	return fmt.Errorf("身分鍵格式錯誤,須為 local:<帳號> 或 discord:<ID>:%s", subject)
 }
 
 // HashPassword 把明文密碼轉成 bcrypt hash(CPU 密集,刻意在鎖外呼叫)。
@@ -137,8 +175,11 @@ func (a *Accounts) DeleteUser(username string) error {
 func (a *Accounts) AddDiscord(id, label string) error {
 	id = strings.TrimSpace(id)
 	label = strings.TrimSpace(label)
-	if id == "" {
-		return fmt.Errorf("Discord User ID 不可為空")
+	if err := ValidateDiscordID(id); err != nil {
+		return err
+	}
+	if hasUnsafeRune(label) {
+		return fmt.Errorf("備註含不允許的字元")
 	}
 	return a.mutate(func(f *accountsFile) error {
 		for i := range f.DiscordAllowed {
@@ -158,6 +199,9 @@ func (a *Accounts) AddDiscord(id, label string) error {
 func (a *Accounts) SetDiscordLabel(id, label string) error {
 	id = strings.TrimSpace(id)
 	label = strings.TrimSpace(label)
+	if hasUnsafeRune(label) {
+		return fmt.Errorf("備註含不允許的字元")
+	}
 	return a.mutate(func(f *accountsFile) error {
 		for i := range f.DiscordAllowed {
 			if strings.TrimSpace(f.DiscordAllowed[i].ID) == id {

@@ -246,23 +246,20 @@ func TestChangeOwnPassword(t *testing.T) {
 
 func TestSignJWT_IncludesPermissionClaims(t *testing.T) {
 	a := newTestAuth(t)
-	policyPath := filepath.Join(t.TempDir(), "premission.yml")
-	if err := os.WriteFile(policyPath, []byte(`
-users:
-  - subject: local:alice
-    name: Alice Display
-    global_roles: [owner]
-    app_roles:
-      mucast: [admin]
-apps:
-  mucast:
-    roles:
-      listener:
-        permissions: [stream.listen]
-      admin:
-        includes: [listener]
-        permissions: [tracks.delete]
-`), 0o644); err != nil {
+	policyPath := filepath.Join(t.TempDir(), "premission.json")
+	if err := os.WriteFile(policyPath, []byte(`{
+  "users": [
+    { "subject": "local:alice", "name": "Alice Display", "global_roles": ["owner"], "app_roles": { "mucast": ["admin"] } }
+  ],
+  "apps": {
+    "mucast": {
+      "roles": {
+        "listener": { "permissions": ["stream.listen"] },
+        "admin": { "includes": ["listener"], "permissions": ["tracks.delete"] }
+      }
+    }
+  }
+}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	perms, err := permission.Load(policyPath)
@@ -280,7 +277,7 @@ apps:
 		t.Fatal(err)
 	}
 	if claims.Username != "Alice Display" {
-		t.Fatalf("display name should come from premission.yml, got %q", claims.Username)
+		t.Fatalf("display name should come from premission.json, got %q", claims.Username)
 	}
 	id := entryauth.Identity{GlobalRoles: claims.GlobalRoles, AppRoles: claims.AppRoles, AppPermissions: claims.AppPermissions}
 	if !id.HasGlobalRole("owner") || !id.HasAppRole("mucast", "admin") || !id.HasAppPermission("mucast", "stream.listen") || !id.HasAppPermission("mucast", "tracks.delete") {

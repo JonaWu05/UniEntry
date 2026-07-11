@@ -142,6 +142,12 @@ func (a *Auth) DiscordCallbackHandler(w http.ResponseWriter, r *http.Request) {
 	if err := a.accounts.NoteDiscordLogin(du.ID, du.Username); err != nil {
 		slog.Warn("記錄 Discord 顯示名稱失敗", "id", du.ID, "err", err)
 	}
+	// 權限設定裡若有這個 subject 的空白 name 欄位,一併補上其 Discord 名稱。
+	if a.permissions != nil {
+		if err := a.permissions.NoteLogin("discord:"+du.ID, du.Username); err != nil {
+			slog.Warn("記錄 Discord 名稱到權限設定失敗", "id", du.ID, "err", err)
+		}
+	}
 	slog.Info("登入成功", "user", du.Username, "type", "discord", "id", du.ID, "ip", a.clientIP(r))
 
 	a.setAuthCookie(w, jwtStr)

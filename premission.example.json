@@ -1,0 +1,53 @@
+{
+  "//": "複製本檔為 premission.json。UniEntry 簽發 JWT 時會展開 groups、app roles 與 role includes,各服務只需驗 JWT 並讀自己的 app_roles / app_permissions。",
+  "//members": "group 的 members 可寫成物件 {\"subject\":\"discord:123\",\"name\":\"\"};name 留空,系統會在該使用者登入後自動補上其當下登入名稱(手動填的優先、不覆蓋)。也相容純字串寫法 \"discord:123\"。身分鍵格式:local:<帳號> / discord:<Discord ID>。",
+  "//note": "本說明用的 // 開頭鍵僅供閱讀,程式會忽略;但登入自動補名會改寫 premission.json,重寫後這些說明不會保留,故正式檔請以本 example 為參考。",
+
+  "users": [
+    {
+      "subject": "local:alice",
+      "name": "Alice",
+      "global_roles": ["owner"],
+      "app_roles": {
+        "docnest": ["admin"]
+      }
+    }
+  ],
+  "groups": {
+    "docnest_admins": {
+      "members": [
+        { "subject": "local:jonawuAdmin", "name": "" },
+        { "subject": "discord:280670233411452928", "name": "" }
+      ],
+      "app_roles": {
+        "docnest": ["admin"]
+      }
+    },
+    "docnest_editors": {
+      "members": [
+        { "subject": "local:testUser1", "name": "" },
+        { "subject": "discord:529260470256009216", "name": "" }
+      ],
+      "app_roles": {
+        "docnest": ["editor"]
+      }
+    }
+  },
+  "apps": {
+    "docnest": {
+      "roles": {
+        "viewer": {
+          "permissions": ["pages.read:welcome.md"]
+        },
+        "editor": {
+          "includes": ["viewer"],
+          "permissions": ["pages.write"]
+        },
+        "admin": {
+          "includes": ["editor"],
+          "permissions": ["settings.write"]
+        }
+      }
+    }
+  }
+}

@@ -196,6 +196,12 @@ func (a *Auth) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.resetLoginFailures(ip)
+	// 權限設定裡若有這個 subject 的空白 name 欄位,一併補上其帳號名稱。
+	if a.permissions != nil {
+		if err := a.permissions.NoteLogin("local:"+req.Username, req.Username); err != nil {
+			slog.Warn("記錄名稱到權限設定失敗", "user", req.Username, "err", err)
+		}
+	}
 	slog.Info("登入成功", "user", req.Username, "type", "local", "ip", ip)
 	a.setAuthCookie(w, token)
 	writeJSON(w, http.StatusOK, map[string]any{

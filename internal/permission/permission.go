@@ -2,6 +2,7 @@
 package permission
 
 import (
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -9,7 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	"gopkg.in/yaml.v3"
+	"github.com/JonaWu05/UniEntry/internal/fsutil"
 )
 
 // IdentityAuthz is the fully expanded authorization data that goes into JWTs.
@@ -21,32 +22,58 @@ type IdentityAuthz struct {
 }
 
 type Role struct {
-	Includes    []string `yaml:"includes"`
-	Permissions []string `yaml:"permissions"`
+	Includes    []string `json:"includes,omitempty"`
+	Permissions []string `json:"permissions,omitempty"`
 }
 
 type App struct {
-	Roles map[string]Role `yaml:"roles"`
+	Roles map[string]Role `json:"roles"`
 }
 
 type User struct {
-	Subject     string              `yaml:"subject"`
-	Name        string              `yaml:"name"`
-	GlobalRoles []string            `yaml:"global_roles"`
-	Groups      []string            `yaml:"groups"`
-	AppRoles    map[string][]string `yaml:"app_roles"`
+	Subject     string              `json:"subject"`
+	Name        string              `json:"name"`
+	GlobalRoles []string            `json:"global_roles,omitempty"`
+	Groups      []string            `json:"groups,omitempty"`
+	AppRoles    map[string][]string `json:"app_roles,omitempty"`
+}
+
+// Member 為 group 的一名成員:穩定身分鍵 Subject + 給人辨識用的顯示名稱 Name。
+// Name 純供人閱讀,resolve 只依 Subject 比對;留空時會在該使用者登入後由
+// NoteLogin 自動補上其當下的登入名稱(手動填的優先,不覆蓋)。
+// 為相容早期「純字串陣列」寫法,UnmarshalJSON 同時接受裸字串(視為只有 Subject)。
+type Member struct {
+	Subject string `json:"subject"`
+	Name    string `json:"name"`
+}
+
+// UnmarshalJSON 接受兩種寫法:裸字串 "discord:123"(舊格式)或物件
+// {"subject":"discord:123","name":"小明"}。
+func (m *Member) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil { // 舊格式:裸字串
+		m.Subject, m.Name = strings.TrimSpace(s), ""
+		return nil
+	}
+	type alias Member // 避免遞迴呼叫本方法
+	var a alias
+	if err := json.Unmarshal(b, &a); err != nil {
+		return err
+	}
+	m.Subject, m.Name = strings.TrimSpace(a.Subject), strings.TrimSpace(a.Name)
+	return nil
 }
 
 type Group struct {
-	Members     []string            `yaml:"members"`
-	GlobalRoles []string            `yaml:"global_roles"`
-	AppRoles    map[string][]string `yaml:"app_roles"`
+	Members     []Member            `json:"members"`
+	GlobalRoles []string            `json:"global_roles,omitempty"`
+	AppRoles    map[string][]string `json:"app_roles,omitempty"`
 }
 
 type file struct {
-	Users  []User           `yaml:"users"`
-	Groups map[string]Group `yaml:"groups"`
-	Apps   map[string]App   `yaml:"apps"`
+	Users  []User           `json:"users,omitempty"`
+	Groups map[string]Group `json:"groups,omitempty"`
+	Apps   map[string]App   `json:"apps,omitempty"`
 }
 
 type snapshot struct {
@@ -63,7 +90,7 @@ type Registry struct {
 }
 
 // Load creates a Registry from path. A missing file starts with an empty policy
-// so existing UniEntry deployments keep working until premission.yml is added.
+// so existing UniEntry deployments keep working until premission.json is added.
 func Load(path string) (*Registry, error) {
 	s, err := parse(path)
 	if err != nil {
@@ -92,6 +119,79 @@ func (r *Registry) Resolve(subject string) IdentityAuthz {
 	return s.resolve(subject)
 }
 
+// NoteLogin 於使用者登入通過後呼叫:若設定檔中該 subject 的顯示名稱仍為空
+// (users 條目或任一 group 的 member),自動補上其當下登入名稱。
+// 手動填的名稱優先、不覆蓋;沒有可補的欄位就不寫檔(先讀快照做快速判斷,
+// 避免每次登入都動磁碟)。寫檔失敗回錯,由呼叫端記 log、不影響登入。
+func (r *Registry) NoteLogin(subject, username string) error {
+	subject = strings.TrimSpace(subject)
+	username = strings.TrimSpace(username)
+	if subject == "" || username == "" {
+		return nil
+	}
+	r.mu.RLock()
+	need := r.snap != nil && r.snap.hasEmptyName(subject)
+	r.mu.RUnlock()
+	if !need {
+		return nil
+	}
+	return r.mutate(func(f *file) bool {
+		changed := false
+		for i := range f.Users {
+			if strings.TrimSpace(f.Users[i].Subject) == subject && strings.TrimSpace(f.Users[i].Name) == "" {
+				f.Users[i].Name = username
+				changed = true
+			}
+		}
+		for name, g := range f.Groups {
+			for i := range g.Members {
+				if strings.TrimSpace(g.Members[i].Subject) == subject && strings.TrimSpace(g.Members[i].Name) == "" {
+					g.Members[i].Name = username
+					changed = true
+				}
+			}
+			f.Groups[name] = g
+		}
+		return changed
+	})
+}
+
+// mutate 以 read-modify-write 更新 premission.json:讀檔 → fn 修改(回傳是否有變動)
+// → 有變動才原子寫回並就地重載快照。整個過程持寫鎖以序列化並發變動。
+// 與 internal/auth 的 Accounts.mutate 同一套路(此檔無密鑰,故權限用 0o644)。
+func (r *Registry) mutate(fn func(*file) bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	data, err := os.ReadFile(r.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil // 沒有設定檔,沒有可補的東西
+		}
+		return err
+	}
+	var f file
+	if err := json.Unmarshal(data, &f); err != nil {
+		return err
+	}
+	if !fn(&f) {
+		return nil // 無變動,不寫檔
+	}
+	out, err := json.MarshalIndent(&f, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := fsutil.AtomicWrite(r.path, out, 0o644); err != nil {
+		return err
+	}
+	s, err := buildSnapshot(f)
+	if err != nil {
+		return err
+	}
+	r.snap = s
+	return nil
+}
+
 func parse(path string) (*snapshot, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -102,7 +202,7 @@ func parse(path string) (*snapshot, error) {
 		return nil, err
 	}
 	var f file
-	if err := yaml.Unmarshal(data, &f); err != nil {
+	if err := json.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("解析 %s 失敗:%w", path, err)
 	}
 	s, err := buildSnapshot(f)
@@ -142,7 +242,7 @@ func buildSnapshot(f file) (*snapshot, error) {
 		if name == "" {
 			return nil, fmt.Errorf("groups 含空名稱")
 		}
-		g.Members = cleanList(g.Members)
+		g.Members = cleanMembers(g.Members)
 		g.GlobalRoles = cleanList(g.GlobalRoles)
 		g.AppRoles = cleanMapList(g.AppRoles)
 		s.groups[name] = g
@@ -222,6 +322,22 @@ func (s *snapshot) validateRoleGraphs() error {
 	return nil
 }
 
+// hasEmptyName 判斷設定檔中是否有屬於 subject、但顯示名稱仍為空的欄位
+// (users 條目或任一 group member);供 NoteLogin 快速判斷是否需要寫檔。
+func (s *snapshot) hasEmptyName(subject string) bool {
+	if u, ok := s.users[subject]; ok && strings.TrimSpace(u.Name) == "" {
+		return true
+	}
+	for _, g := range s.groups {
+		for _, m := range g.Members {
+			if m.Subject == subject && strings.TrimSpace(m.Name) == "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *snapshot) resolve(subject string) IdentityAuthz {
 	out := IdentityAuthz{
 		AppRoles:       map[string][]string{},
@@ -242,7 +358,7 @@ func (s *snapshot) resolve(subject string) IdentityAuthz {
 		}
 	}
 	for _, g := range s.groups {
-		if contains(g.Members, subject) {
+		if membersContain(g.Members, subject) {
 			global.addAll(g.GlobalRoles)
 			mergeAppRoles(appRoles, g.AppRoles)
 		}
@@ -298,6 +414,29 @@ func cleanList(in []string) []string {
 	return set.sorted()
 }
 
+// cleanMembers 整理 group 成員:trim subject、丟棄空 subject、依 subject 去重
+// (保留第一筆,若後出現的重複項帶有名稱而先前為空則補上)。
+func cleanMembers(in []Member) []Member {
+	seen := map[string]int{} // subject -> index in out
+	out := make([]Member, 0, len(in))
+	for _, m := range in {
+		subj := strings.TrimSpace(m.Subject)
+		if subj == "" {
+			continue
+		}
+		name := strings.TrimSpace(m.Name)
+		if idx, ok := seen[subj]; ok {
+			if out[idx].Name == "" && name != "" {
+				out[idx].Name = name
+			}
+			continue
+		}
+		seen[subj] = len(out)
+		out = append(out, Member{Subject: subj, Name: name})
+	}
+	return out
+}
+
 func cleanMapList(in map[string][]string) map[string][]string {
 	out := map[string][]string{}
 	for k, v := range in {
@@ -323,6 +462,15 @@ func mergeAppRoles(dst map[string]stringSet, src map[string][]string) {
 func contains(list []string, target string) bool {
 	for _, item := range list {
 		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+func membersContain(members []Member, subject string) bool {
+	for _, m := range members {
+		if m.Subject == subject {
 			return true
 		}
 	}

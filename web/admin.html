@@ -85,45 +85,63 @@ function esc(s) {
 
 async function refresh() {
   const d = await api('/api/admin/overview', undefined, 'GET');
+  // 安全性:一律用 data-* 屬性帶值 + 事件委派,不用行內 onclick 拼字串。
+  // innerHTML 會把 &#39; 之類的 HTML entity 解碼回原字元,若把 esc() 後的值拼進
+  // onclick="fn('...')" 的 JS context,攻擊者可用引號跳脫字串邊界達成 XSS;
+  // data-* 屬性值走 HTML attribute context,esc() 在此才真正安全。
   document.getElementById('local-body').innerHTML = d.local.map(u => `
     <tr><td>${esc(u)}</td><td>local:${esc(u)}</td><td>
-      <button class="btn" onclick="resetPass('${esc(u)}')">重設密碼</button>
-      <button class="btn danger" onclick="delUser('${esc(u)}')">刪除</button>
+      <button class="btn" data-act="resetPass" data-user="${esc(u)}">重設密碼</button>
+      <button class="btn danger" data-act="delUser" data-user="${esc(u)}">刪除</button>
     </td></tr>`).join('') || '<tr><td colspan="3">(無)</td></tr>';
   document.getElementById('discord-body').innerHTML = d.discord.map(x => `
     <tr><td>${esc(x.id)}</td><td>${esc(x.label || '')}</td><td>
-      <button class="btn" onclick="setLabel('${esc(x.id)}')">改備註</button>
-      <button class="btn danger" onclick="delDiscord('${esc(x.id)}')">移除</button>
+      <button class="btn" data-act="setLabel" data-id="${esc(x.id)}">改備註</button>
+      <button class="btn danger" data-act="delDiscord" data-id="${esc(x.id)}">移除</button>
     </td></tr>`).join('') || '<tr><td colspan="3">(無)</td></tr>';
   document.getElementById('admin-body').innerHTML = d.admins.map(s => `
     <tr><td>${esc(s)}</td><td>
-      <button class="btn danger" onclick="delAdmin('${esc(s)}')">移除</button>
+      <button class="btn danger" data-act="delAdmin" data-subject="${esc(s)}">移除</button>
     </td></tr>`).join('') || '<tr><td colspan="2">(無)</td></tr>';
 }
 function done(msg) { okEl.textContent = msg; refresh(); }
 
-window.resetPass = async (u) => {
-  const p = prompt('輸入「' + u + '」的新密碼:');
-  if (!p) return;
-  await api('/api/admin/user/password', { username: u, password: p }); done('已重設密碼');
+// 事件委派:三張表格的操作按鈕統一在此處理,值一律自 dataset 讀取(非字串拼接)。
+const actions = {
+  async resetPass(el) {
+    const u = el.dataset.user;
+    const p = prompt('輸入「' + u + '」的新密碼:');
+    if (!p) return;
+    await api('/api/admin/user/password', { username: u, password: p }); done('已重設密碼');
+  },
+  async delUser(el) {
+    const u = el.dataset.user;
+    if (!confirm('確定刪除帳號「' + u + '」?')) return;
+    await api('/api/admin/user/delete', { username: u }); done('已刪除帳號');
+  },
+  async setLabel(el) {
+    const id = el.dataset.id;
+    const l = prompt('輸入新的備註:');
+    if (l === null) return;
+    await api('/api/admin/discord/label', { id, label: l }); done('已更新備註');
+  },
+  async delDiscord(el) {
+    const id = el.dataset.id;
+    if (!confirm('確定把 ' + id + ' 移出白名單?')) return;
+    await api('/api/admin/discord/remove', { id }); done('已移除');
+  },
+  async delAdmin(el) {
+    const s = el.dataset.subject;
+    if (!confirm('確定把 ' + s + ' 移出管理員?')) return;
+    await api('/api/admin/admin/remove', { subject: s }); done('已移除管理員');
+  },
 };
-window.delUser = async (u) => {
-  if (!confirm('確定刪除帳號「' + u + '」?')) return;
-  await api('/api/admin/user/delete', { username: u }); done('已刪除帳號');
-};
-window.setLabel = async (id) => {
-  const l = prompt('輸入新的備註:');
-  if (l === null) return;
-  await api('/api/admin/discord/label', { id, label: l }); done('已更新備註');
-};
-window.delDiscord = async (id) => {
-  if (!confirm('確定把 ' + id + ' 移出白名單?')) return;
-  await api('/api/admin/discord/remove', { id }); done('已移除');
-};
-window.delAdmin = async (s) => {
-  if (!confirm('確定把 ' + s + ' 移出管理員?')) return;
-  await api('/api/admin/admin/remove', { subject: s }); done('已移除管理員');
-};
+document.querySelector('main').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const fn = actions[btn.dataset.act];
+  if (fn) fn(btn).catch(() => {});
+});
 
 document.getElementById('create-user').onclick = async () => {
   await api('/api/admin/user/create', {
