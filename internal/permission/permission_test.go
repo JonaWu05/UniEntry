@@ -171,3 +171,74 @@ func TestNoteLogin_FillsEmptyNameOnce(t *testing.T) {
 		t.Fatalf("既有名稱不應被覆蓋:%s", data2)
 	}
 }
+
+// groupMemberFixture 提供一個含 g 群組(初始一名成員)的權限檔,回傳 Registry 與檔案路徑。
+func groupMemberFixture(t *testing.T) (*Registry, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "premission.json")
+	content := `{
+  "groups": {
+    "g": {
+      "members": [{ "subject": "discord:1", "name": "小明" }],
+      "app_roles": { "app": ["role"] }
+    }
+  },
+  "apps": {
+    "app": { "roles": { "role": { "permissions": ["p"] } } }
+  }
+}`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, path
+}
+
+// TestAddGroupMember 確認加入既有群組會即時生效(resolve 拿得到)、name 留空、冪等,且未知群組回錯。
+func TestAddGroupMember(t *testing.T) {
+	r, _ := groupMemberFixture(t)
+
+	if err := r.AddGroupMember("g", "local:bob", ""); err != nil {
+		t.Fatalf("AddGroupMember: %v", err)
+	}
+	if got := r.Resolve("local:bob").AppRoles["app"]; !reflect.DeepEqual(got, []string{"role"}) {
+		t.Fatalf("加入後 local:bob 應取得群組權限,得到 %#v", got)
+	}
+
+	// 冪等:重複加入不報錯,成員數不變。
+	if err := r.AddGroupMember("g", "local:bob", ""); err != nil {
+		t.Fatalf("重複 AddGroupMember 不應報錯: %v", err)
+	}
+	members := r.GroupList()[0].Members
+	if len(members) != 2 {
+		t.Fatalf("成員應為 2 位(discord:1 + local:bob),得到 %#v", members)
+	}
+
+	// 未知群組回錯。
+	if err := r.AddGroupMember("nope", "local:bob", ""); err == nil {
+		t.Fatal("加入不存在的群組應回錯")
+	}
+}
+
+// TestRemoveGroupMember 確認移出群組後 resolve 不再包含該權限,未知群組回錯。
+func TestRemoveGroupMember(t *testing.T) {
+	r, _ := groupMemberFixture(t)
+
+	if err := r.RemoveGroupMember("g", "discord:1"); err != nil {
+		t.Fatalf("RemoveGroupMember: %v", err)
+	}
+	if got := r.Resolve("discord:1").AppRoles["app"]; len(got) != 0 {
+		t.Fatalf("移出後 discord:1 不應再有群組權限,得到 %#v", got)
+	}
+	if len(r.GroupList()[0].Members) != 0 {
+		t.Fatalf("群組應無成員,得到 %#v", r.GroupList()[0].Members)
+	}
+
+	// 未知群組回錯。
+	if err := r.RemoveGroupMember("nope", "discord:1"); err == nil {
+		t.Fatal("移出不存在的群組應回錯")
+	}
+}

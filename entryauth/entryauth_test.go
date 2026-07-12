@@ -164,6 +164,9 @@ func TestMiddleware_PassesIdentity(t *testing.T) {
 	if got.Subject != "local:alice" || got.Username != "alice" || got.LoginType != "local" {
 		t.Errorf("Identity 錯誤: %+v", got)
 	}
+	if got.ExpiresAt.IsZero() {
+		t.Error("Identity 應帶出 token 到期時間")
+	}
 }
 
 func TestClaimsWithAuthz_RoundTripAndHelpers(t *testing.T) {

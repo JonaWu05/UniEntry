@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strings"
 
 	"github.com/JonaWu05/UniEntry/entryauth"
 )
@@ -65,11 +66,79 @@ func (a *Auth) OverviewHandler(w http.ResponseWriter, r *http.Request) {
 	admins := a.accounts.AdminSubjects()
 	sort.Strings(admins)
 
+	// groups:各 group 及其成員(名稱 + 身分鍵),供「群組成員」指派用;未啟用權限設定時為空陣列。
+	groups := []map[string]any{}
+	if a.permissions != nil {
+		for _, g := range a.permissions.GroupList() {
+			members := make([]map[string]any, 0, len(g.Members))
+			for _, m := range g.Members {
+				members = append(members, map[string]any{"subject": m.Subject, "name": m.Name})
+			}
+			groups = append(groups, map[string]any{"name": g.Name, "members": members})
+		}
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"local":   locals,
 		"discord": discordOut,
 		"admins":  admins,
+		"groups":  groups,
 	})
+}
+
+// AddGroupMemberHandler 處理 POST /api/admin/group/member/add:把一個身分鍵加入既有 group。
+// 只指派到既有 group;name 留空由對方登入後自動補上。
+func (a *Auth) AddGroupMemberHandler(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.adminGuard(w, r)
+	if !ok {
+		return
+	}
+	if a.permissions == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "未啟用權限設定"})
+		return
+	}
+	var req struct {
+		Group   string `json:"group"`
+		Subject string `json:"subject"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := ValidateSubject(strings.TrimSpace(req.Subject)); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	if err := a.permissions.AddGroupMember(req.Group, req.Subject, ""); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	slog.Info("管理員新增群組成員", "by", id.Username, "group", req.Group, "subject", req.Subject)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+// RemoveGroupMemberHandler 處理 POST /api/admin/group/member/remove:把一個身分鍵移出既有 group。
+func (a *Auth) RemoveGroupMemberHandler(w http.ResponseWriter, r *http.Request) {
+	id, ok := a.adminGuard(w, r)
+	if !ok {
+		return
+	}
+	if a.permissions == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "未啟用權限設定"})
+		return
+	}
+	var req struct {
+		Group   string `json:"group"`
+		Subject string `json:"subject"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := a.permissions.RemoveGroupMember(req.Group, req.Subject); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	slog.Info("管理員移除群組成員", "by", id.Username, "group", req.Group, "subject", req.Subject)
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 }
 
 // CreateUserHandler 處理 POST /api/admin/user/create:新增本地帳號。

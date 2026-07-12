@@ -135,7 +135,7 @@ func (r *Registry) NoteLogin(subject, username string) error {
 	if !need {
 		return nil
 	}
-	return r.mutate(func(f *file) bool {
+	return r.mutate(func(f *file) (bool, error) {
 		changed := false
 		for i := range f.Users {
 			if strings.TrimSpace(f.Users[i].Subject) == subject && strings.TrimSpace(f.Users[i].Name) == "" {
@@ -152,14 +152,95 @@ func (r *Registry) NoteLogin(subject, username string) error {
 			}
 			f.Groups[name] = g
 		}
-		return changed
+		return changed, nil
 	})
 }
 
-// mutate 以 read-modify-write 更新 premission.json:讀檔 → fn 修改(回傳是否有變動)
+// GroupView 為某 group 的唯讀快照:名稱 + 依 subject 排序的成員清單,供管理總覽顯示。
+type GroupView struct {
+	Name    string   `json:"name"`
+	Members []Member `json:"members"`
+}
+
+// GroupList 回傳目前所有 group 及其成員(依 group 名稱、成員 subject 排序),供管理介面列出。
+func (r *Registry) GroupList() []GroupView {
+	r.mu.RLock()
+	s := r.snap
+	r.mu.RUnlock()
+	out := make([]GroupView, 0, len(s.groups))
+	for name, g := range s.groups {
+		members := make([]Member, len(g.Members))
+		copy(members, g.Members)
+		sort.Slice(members, func(i, j int) bool { return members[i].Subject < members[j].Subject })
+		out = append(out, GroupView{Name: name, Members: members})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// AddGroupMember 把一個 subject 加入既有 group(冪等 upsert)。group 不存在則回錯
+// (只指派到既有 group,不在此建立 group)。name 通常留空,待該人登入後由 NoteLogin 補上;
+// 若既有成員名稱為空且此次提供了非空 name,則補上(不覆蓋已有名稱)。
+func (r *Registry) AddGroupMember(group, subject, name string) error {
+	group = strings.TrimSpace(group)
+	subject = strings.TrimSpace(subject)
+	name = strings.TrimSpace(name)
+	if group == "" {
+		return fmt.Errorf("group 不可為空")
+	}
+	if subject == "" {
+		return fmt.Errorf("subject 不可為空")
+	}
+	return r.mutate(func(f *file) (bool, error) {
+		g, ok := f.Groups[group]
+		if !ok {
+			return false, fmt.Errorf("group 不存在:%s", group)
+		}
+		for i := range g.Members {
+			if strings.TrimSpace(g.Members[i].Subject) == subject {
+				if strings.TrimSpace(g.Members[i].Name) == "" && name != "" {
+					g.Members[i].Name = name
+					f.Groups[group] = g
+					return true, nil
+				}
+				return false, nil // 已是成員,冪等
+			}
+		}
+		g.Members = append(g.Members, Member{Subject: subject, Name: name})
+		f.Groups[group] = g
+		return true, nil
+	})
+}
+
+// RemoveGroupMember 把一個 subject 移出既有 group。group 不存在則回錯;
+// 該 subject 本就不在 group 內則為無操作(不寫檔)。
+func (r *Registry) RemoveGroupMember(group, subject string) error {
+	group = strings.TrimSpace(group)
+	subject = strings.TrimSpace(subject)
+	return r.mutate(func(f *file) (bool, error) {
+		g, ok := f.Groups[group]
+		if !ok {
+			return false, fmt.Errorf("group 不存在:%s", group)
+		}
+		filtered := g.Members[:0:0]
+		removed := false
+		for _, m := range g.Members {
+			if strings.TrimSpace(m.Subject) == subject {
+				removed = true
+				continue
+			}
+			filtered = append(filtered, m)
+		}
+		g.Members = filtered
+		f.Groups[group] = g
+		return removed, nil
+	})
+}
+
+// mutate 以 read-modify-write 更新 premission.json:讀檔 → fn 修改(回傳是否有變動與錯誤)
 // → 有變動才原子寫回並就地重載快照。整個過程持寫鎖以序列化並發變動。
 // 與 internal/auth 的 Accounts.mutate 同一套路(此檔無密鑰,故權限用 0o644)。
-func (r *Registry) mutate(fn func(*file) bool) error {
+func (r *Registry) mutate(fn func(*file) (bool, error)) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -174,7 +255,11 @@ func (r *Registry) mutate(fn func(*file) bool) error {
 	if err := json.Unmarshal(data, &f); err != nil {
 		return err
 	}
-	if !fn(&f) {
+	changed, err := fn(&f)
+	if err != nil {
+		return err
+	}
+	if !changed {
 		return nil // 無變動,不寫檔
 	}
 	out, err := json.MarshalIndent(&f, "", "  ")

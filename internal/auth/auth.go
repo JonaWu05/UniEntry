@@ -241,18 +241,33 @@ func (a *Auth) VerifyHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// MeHandler 處理 GET /api/me:回傳登入者資訊(需經 entryauth.Middleware)。
+// MeHandler 處理 GET /api/me:回傳登入者資訊與 JWT 中已展開的授權 claims(需經 entryauth.Middleware)。
 func (a *Auth) MeHandler(w http.ResponseWriter, r *http.Request) {
 	id, ok := entryauth.FromContext(r.Context())
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "未登入"})
 		return
 	}
+	var expiresAt any
+	if !id.ExpiresAt.IsZero() {
+		expiresAt = id.ExpiresAt.Format(time.RFC3339)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"username":   id.Username,
-		"login_type": id.LoginType,
-		"subject":    id.Subject,
-		"is_admin":   a.IsAdmin(id.Subject),
+		"username":         id.Username,
+		"login_type":       id.LoginType,
+		"subject":          id.Subject,
+		"is_admin":         a.IsAdmin(id.Subject),
+		"global_roles":     id.GlobalRoles,
+		"app_roles":        id.AppRoles,
+		"app_permissions":  id.AppPermissions,
+		"token_expires_at": expiresAt,
+		"cookie": map[string]any{
+			"name":      entryauth.CookieName,
+			"domain":    a.cfg.CookieDomain,
+			"host_only": a.cfg.CookieDomain == "",
+			"secure":    a.cfg.CookieSecure,
+			"same_site": "Lax",
+		},
 	})
 }
 

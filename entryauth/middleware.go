@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // Identity 為驗證通過後放入 request context 的登入者身分。
@@ -14,6 +15,7 @@ type Identity struct {
 	GlobalRoles    []string            // 全域角色
 	AppRoles       map[string][]string // app id -> roles
 	AppPermissions map[string][]string // app id -> expanded permissions
+	ExpiresAt      time.Time           // token 到期時間;舊 token 無 exp 時為 zero value
 }
 
 // HasGlobalRole 判斷登入者是否具備指定全域角色。
@@ -119,6 +121,9 @@ func Middleware(secret []byte, opts Options) func(http.Handler) http.Handler {
 				GlobalRoles:    cloneList(claims.GlobalRoles),
 				AppRoles:       cloneMapList(claims.AppRoles),
 				AppPermissions: cloneMapList(claims.AppPermissions),
+			}
+			if claims.ExpiresAt != nil {
+				id.ExpiresAt = claims.ExpiresAt.Time
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, id)))
 		})

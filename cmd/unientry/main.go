@@ -68,6 +68,17 @@ func accessLogger(next http.Handler) http.Handler {
 	})
 }
 
+func avatarInitial(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "U"
+	}
+	for _, r := range name {
+		return strings.ToUpper(string(r))
+	}
+	return "U"
+}
+
 func main() {
 	// 結構化日誌:slog 文字格式輸出到 stderr(是否落檔由部署環境決定,程式不自管 log 檔)。
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
@@ -143,10 +154,11 @@ func main() {
 	mux.Handle("GET /{$}", pageAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, _ := entryauth.FromContext(r.Context())
 		_ = homeTpl.Execute(w, map[string]any{
-			"Title":    cfg.AppTitle,
-			"Username": id.Username,
-			"IsAdmin":  au.IsAdmin(id.Subject),
-			"Apps":     appsReg.VisibleTo(id.Subject),
+			"Title":         cfg.AppTitle,
+			"Username":      id.Username,
+			"AvatarInitial": avatarInitial(id.Username),
+			"IsAdmin":       au.IsAdmin(id.Subject),
+			"Apps":          appsReg.VisibleTo(id.Subject),
 		})
 	})))
 
@@ -174,6 +186,8 @@ func main() {
 	mux.Handle("POST /api/admin/discord/remove", protectedAPI(au.RemoveDiscordHandler))
 	mux.Handle("POST /api/admin/admin/add", protectedAPI(au.AddAdminHandler))
 	mux.Handle("POST /api/admin/admin/remove", protectedAPI(au.RemoveAdminHandler))
+	mux.Handle("POST /api/admin/group/member/add", protectedAPI(au.AddGroupMemberHandler))
+	mux.Handle("POST /api/admin/group/member/remove", protectedAPI(au.RemoveGroupMemberHandler))
 
 	// ===== 啟動服務並支援優雅關閉 =====
 	srv := &http.Server{
