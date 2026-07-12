@@ -127,6 +127,24 @@ func TestMiddleware_RedirectToPortal_CrossService(t *testing.T) {
 	}
 }
 
+func TestMiddleware_RedirectToPortal_BehindTLSProxy(t *testing.T) {
+	// 反向代理/隧道終止 TLS 時 r.TLS 為 nil,redirect 的 scheme 需以
+	// X-Forwarded-Proto 為準,否則組出 http:// 網址、對不上白名單的 https://。
+	h := Middleware(secret, Options{Unauthorized: RedirectTo("https://portal.example.com/login")})(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("不應進入 handler") }))
+	r := httptest.NewRequest("GET", "http://mucast.example.com/radio", nil)
+	r.Header.Set("X-Forwarded-Proto", "https")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusFound {
+		t.Fatalf("應回 302,得到 %d", w.Code)
+	}
+	want := "https://portal.example.com/login?redirect=" + "https%3A%2F%2Fmucast.example.com%2Fradio"
+	if loc := w.Header().Get("Location"); loc != want {
+		t.Errorf("導向網址錯誤:\n got %s\nwant %s", loc, want)
+	}
+}
+
 func TestMiddleware_PassesIdentity(t *testing.T) {
 	var got Identity
 	h := Middleware(secret, Options{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

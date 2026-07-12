@@ -38,10 +38,10 @@
 
 ```bash
 # 1. 建立設定檔
-cp .env.example .env                        # 填 JWT_SECRET(openssl rand -base64 32)
-cp accounts.example.json accounts.json      # 密碼 hash 用 go run ./cmd/hashpw '密碼' 產生
-cp apps.example.yaml apps.yaml              # 填入自己的工具清單
-cp premission.example.json premission.json  # 填入集中式角色與權限設定
+cp config_examples/env.example .env                        # 填 JWT_SECRET(openssl rand -base64 32)
+cp config_examples/accounts.example.json accounts.json      # 密碼 hash 用 go run ./cmd/hashpw '密碼' 產生
+cp config_examples/apps.example.yaml apps.yaml              # 填入自己的工具清單
+cp config_examples/premission.example.json premission.json  # 填入集中式角色與權限設定
 
 # 2. 建置並啟動(預設 127.0.0.1:8081)
 make build
@@ -102,6 +102,26 @@ Cookie 共享有兩種安全部署方式:
 - **不同內網主機**:不要用裸 IP。請建立共同父網域的 DNS 名稱,例如 `unientry.lab.home.arpa`、`mucast.lab.home.arpa`,並設定 `COOKIE_DOMAIN=lab.home.arpa`。瀏覽器不支援用 cookie domain 在不同 IP literal 之間共享登入。
 
 服務網址仍需登記在 apps.yaml(兼作登入導回白名單)。
+
+更多接入細節:
+
+- [entryauth 接入指南](docs/integration/entryauth.md)
+- [nginx 反向代理與跨子網域 SSO](docs/integration/nginx-reverse-proxy-sso.md)
+
+## 目錄結構
+
+```text
+cmd/           可執行程式入口:unientry / hashpw
+internal/      UniEntry server 內部套件
+entryauth/     給其他 Go 服務 import 的 JWT 驗證套件
+web/           內建頁面與靜態檔
+config_examples/       可提交的範例設定檔
+docs/          穩定文件;docs/progress 為本機工作紀錄
+bin/           建置產物,不進版控
+```
+
+實際部署設定仍預設放在專案根目錄的 `.env`、`accounts.json`、`apps.yaml`、`premission.json`。
+這些檔案含密鑰或環境狀態,不進版控。
 
 ## 開發
 

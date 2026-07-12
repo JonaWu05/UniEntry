@@ -68,8 +68,12 @@ func RedirectTo(loginURL string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		target := r.URL.RequestURI()
 		if crossService {
+			// 反向代理/隧道終止 TLS 時 r.TLS 為 nil,以 X-Forwarded-Proto 為準
+			// (代理需設定此標頭),否則導回網址會變 http:// 而對不上白名單。
 			scheme := "http"
-			if r.TLS != nil {
+			if proto := r.Header.Get("X-Forwarded-Proto"); proto == "https" {
+				scheme = "https"
+			} else if r.TLS != nil {
 				scheme = "https"
 			}
 			target = scheme + "://" + r.Host + target

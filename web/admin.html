@@ -14,125 +14,250 @@
   <button id="reload">重載設定</button>
   <button id="logout">登出</button>
 </header>
-<main class="container">
-  <div class="error" id="error"></div>
-  <div class="ok-msg" id="ok"></div>
+<main class="container admin-shell">
+  <div class="notice-stack" aria-live="polite">
+    <div class="error" id="error"></div>
+    <div class="ok-msg" id="ok"></div>
+  </div>
 
-  <section class="panel">
-    <h2>本地帳號</h2>
-    <table>
-      <thead><tr><th>帳號</th><th>身分鍵</th><th style="width:220px">操作</th></tr></thead>
-      <tbody id="local-body"></tbody>
-    </table>
-    <div class="form-row">
-      <input id="new-user" placeholder="新帳號名稱">
-      <input id="new-pass" type="password" placeholder="密碼">
+  <nav class="tabs" aria-label="管理分類">
+    <button class="tab active" type="button" data-tab="locals">本地帳號</button>
+    <button class="tab" type="button" data-tab="discord">Discord 白名單</button>
+    <button class="tab" type="button" data-tab="admins">管理員</button>
+    <button class="tab" type="button" data-tab="profile">我的密碼</button>
+  </nav>
+
+  <section class="panel tab-panel active" data-panel="locals">
+    <div class="panel-head">
+      <div>
+        <h2>本地帳號</h2>
+        <p>管理可用帳號與密碼。刪除帳號會一併移除它的管理員身分。</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>帳號</th><th>身分鍵</th><th style="width:220px">操作</th></tr></thead>
+        <tbody id="local-body"></tbody>
+      </table>
+    </div>
+    <div class="form-row action-row">
+      <input id="new-user" placeholder="新帳號名稱" autocomplete="off">
+      <input id="new-pass" type="password" placeholder="密碼" autocomplete="new-password">
       <button class="btn primary" id="create-user">新增帳號</button>
     </div>
   </section>
 
-  <section class="panel">
-    <h2>Discord 登入白名單</h2>
-    <table>
-      <thead><tr><th>Discord ID</th><th>備註</th><th style="width:220px">操作</th></tr></thead>
-      <tbody id="discord-body"></tbody>
-    </table>
-    <div class="form-row">
-      <input id="new-did" placeholder="Discord User ID">
+  <section class="panel tab-panel" data-panel="discord">
+    <div class="panel-head">
+      <div>
+        <h2>Discord 登入白名單</h2>
+        <p>只有白名單中的 Discord ID 可以登入。備註可用來記錄顯示名稱或來源。</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Discord ID</th><th>備註</th><th style="width:220px">操作</th></tr></thead>
+        <tbody id="discord-body"></tbody>
+      </table>
+    </div>
+    <div class="form-row action-row">
+      <input id="new-did" placeholder="Discord User ID" inputmode="numeric">
       <input id="new-dlabel" placeholder="備註(選填)">
       <button class="btn primary" id="add-discord">加入白名單</button>
     </div>
   </section>
 
-  <section class="panel">
-    <h2>管理員</h2>
-    <table>
-      <thead><tr><th>身分鍵</th><th style="width:120px">操作</th></tr></thead>
-      <tbody id="admin-body"></tbody>
-    </table>
-    <div class="form-row">
-      <input id="new-admin" placeholder="local:帳號 或 discord:ID" style="min-width:260px">
+  <section class="panel tab-panel" data-panel="admins">
+    <div class="panel-head">
+      <div>
+        <h2>管理員</h2>
+        <p>管理員可以修改帳號、白名單與重新載入設定。請至少保留一位可登入的管理員。</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>身分鍵</th><th style="width:120px">操作</th></tr></thead>
+        <tbody id="admin-body"></tbody>
+      </table>
+    </div>
+    <div class="form-row action-row">
+      <input id="new-admin" placeholder="local:帳號 或 discord:ID" class="subject-input">
       <button class="btn primary" id="add-admin">加入管理員</button>
     </div>
   </section>
 
-  <section class="panel">
-    <h2>修改自己的密碼</h2>
-    <div class="form-row">
-      <input id="old-pass" type="password" placeholder="舊密碼">
-      <input id="new-own-pass" type="password" placeholder="新密碼">
+  <section class="panel tab-panel" data-panel="profile">
+    <div class="panel-head">
+      <div>
+        <h2>修改自己的密碼</h2>
+        <p>僅本地帳號可使用。Discord 登入者沒有本地密碼。</p>
+      </div>
+    </div>
+    <div class="form-row action-row">
+      <input id="old-pass" type="password" placeholder="舊密碼" autocomplete="current-password">
+      <input id="new-own-pass" type="password" placeholder="新密碼" autocomplete="new-password">
       <button class="btn primary" id="change-pass">修改密碼</button>
     </div>
   </section>
 </main>
+
+<div class="modal-backdrop" id="modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <h2 id="modal-title"></h2>
+    <p id="modal-message"></p>
+    <div class="modal-fields" id="modal-fields"></div>
+    <div class="modal-actions">
+      <button class="btn" id="modal-cancel" type="button">取消</button>
+      <button class="btn primary" id="modal-confirm" type="button">確認</button>
+    </div>
+  </div>
+</div>
+
 <script>
 const errEl = document.getElementById('error');
 const okEl = document.getElementById('ok');
+const modalEl = document.getElementById('modal');
+const modalTitle = document.getElementById('modal-title');
+const modalMessage = document.getElementById('modal-message');
+const modalFields = document.getElementById('modal-fields');
+const modalCancel = document.getElementById('modal-cancel');
+const modalConfirm = document.getElementById('modal-confirm');
+let modalResolve = null;
+let lastFocus = null;
 
-// POST 一律 JSON;失敗把錯誤訊息顯示在頂部
-async function api(path, body, method = 'POST') {
-  errEl.textContent = ''; okEl.textContent = '';
-  const opts = { method, headers: { 'Content-Type': 'application/json' } };
-  if (body !== undefined) opts.body = JSON.stringify(body);
-  const res = await fetch(path, opts);
-  const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
-  if (!res.ok) { errEl.textContent = data.error || ('操作失敗(' + res.status + ')'); throw new Error(); }
-  return data;
+function setBusy(on) {
+  document.querySelectorAll('button').forEach(btn => {
+    if (btn.closest('#modal')) return;
+    btn.disabled = on;
+  });
+  document.body.classList.toggle('busy', on);
+}
+function showError(msg) { errEl.textContent = msg || ''; if (msg) okEl.textContent = ''; }
+function showOK(msg) { okEl.textContent = msg || ''; if (msg) errEl.textContent = ''; }
+
+async function api(path, body, method = 'POST', quiet = false) {
+  if (!quiet) { showError(''); showOK(''); }
+  setBusy(true);
+  try {
+    const opts = { method, headers: { 'Content-Type': 'application/json' } };
+    if (body !== undefined) opts.body = JSON.stringify(body);
+    const res = await fetch(path, opts);
+    const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showError(data.error || ('操作失敗(' + res.status + ')'));
+      throw new Error();
+    }
+    return data;
+  } finally {
+    setBusy(false);
+  }
 }
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
-
+function emptyRow(cols, text = '(無)') {
+  return '<tr><td class="empty-cell" colspan="' + cols + '">' + text + '</td></tr>';
+}
 async function refresh() {
-  const d = await api('/api/admin/overview', undefined, 'GET');
-  // 安全性:一律用 data-* 屬性帶值 + 事件委派,不用行內 onclick 拼字串。
-  // innerHTML 會把 &#39; 之類的 HTML entity 解碼回原字元,若把 esc() 後的值拼進
-  // onclick="fn('...')" 的 JS context,攻擊者可用引號跳脫字串邊界達成 XSS;
-  // data-* 屬性值走 HTML attribute context,esc() 在此才真正安全。
+  const d = await api('/api/admin/overview', undefined, 'GET', true);
   document.getElementById('local-body').innerHTML = d.local.map(u => `
-    <tr><td>${esc(u)}</td><td>local:${esc(u)}</td><td>
+    <tr><td data-label="帳號">${esc(u)}</td><td data-label="身分鍵"><code>local:${esc(u)}</code></td><td data-label="操作">
       <button class="btn" data-act="resetPass" data-user="${esc(u)}">重設密碼</button>
       <button class="btn danger" data-act="delUser" data-user="${esc(u)}">刪除</button>
-    </td></tr>`).join('') || '<tr><td colspan="3">(無)</td></tr>';
+    </td></tr>`).join('') || emptyRow(3);
   document.getElementById('discord-body').innerHTML = d.discord.map(x => `
-    <tr><td>${esc(x.id)}</td><td>${esc(x.label || '')}</td><td>
-      <button class="btn" data-act="setLabel" data-id="${esc(x.id)}">改備註</button>
+    <tr><td data-label="Discord ID"><code>${esc(x.id)}</code></td><td data-label="備註">${esc(x.label || '')}</td><td data-label="操作">
+      <button class="btn" data-act="setLabel" data-id="${esc(x.id)}" data-label-value="${esc(x.label || '')}">改備註</button>
       <button class="btn danger" data-act="delDiscord" data-id="${esc(x.id)}">移除</button>
-    </td></tr>`).join('') || '<tr><td colspan="3">(無)</td></tr>';
+    </td></tr>`).join('') || emptyRow(3);
   document.getElementById('admin-body').innerHTML = d.admins.map(s => `
-    <tr><td>${esc(s)}</td><td>
+    <tr><td data-label="身分鍵"><code>${esc(s)}</code></td><td data-label="操作">
       <button class="btn danger" data-act="delAdmin" data-subject="${esc(s)}">移除</button>
-    </td></tr>`).join('') || '<tr><td colspan="2">(無)</td></tr>';
+    </td></tr>`).join('') || emptyRow(2);
 }
-function done(msg) { okEl.textContent = msg; refresh(); }
+function done(msg) { showOK(msg); refresh().catch(() => {}); }
 
-// 事件委派:三張表格的操作按鈕統一在此處理,值一律自 dataset 讀取(非字串拼接)。
+function openModal({ title, message, fields = [], confirmText = '確認', danger = false }) {
+  lastFocus = document.activeElement;
+  modalTitle.textContent = title;
+  modalMessage.textContent = message || '';
+  modalFields.innerHTML = fields.map(f => `
+    <label class="modal-field">
+      <span>${esc(f.label)}</span>
+      <input id="${esc(f.id)}" type="${esc(f.type || 'text')}" value="${esc(f.value || '')}" placeholder="${esc(f.placeholder || '')}" autocomplete="${esc(f.autocomplete || 'off')}">
+    </label>`).join('');
+  modalConfirm.textContent = confirmText;
+  modalConfirm.classList.toggle('danger-solid', danger);
+  modalEl.hidden = false;
+  requestAnimationFrame(() => {
+    const firstInput = modalFields.querySelector('input');
+    (firstInput || modalConfirm).focus();
+  });
+  return new Promise(resolve => { modalResolve = resolve; });
+}
+function closeModal(value) {
+  modalEl.hidden = true;
+  const resolve = modalResolve;
+  modalResolve = null;
+  modalFields.innerHTML = '';
+  if (lastFocus && typeof lastFocus.focus === 'function') lastFocus.focus();
+  if (resolve) resolve(value);
+}
+function modalValues() {
+  const out = {};
+  modalFields.querySelectorAll('input').forEach(input => { out[input.id] = input.value; });
+  return out;
+}
+modalCancel.onclick = () => closeModal(null);
+modalConfirm.onclick = () => closeModal(modalValues());
+modalEl.addEventListener('click', e => { if (e.target === modalEl) closeModal(null); });
+document.addEventListener('keydown', e => {
+  if (!modalEl.hidden && e.key === 'Escape') closeModal(null);
+});
+
 const actions = {
   async resetPass(el) {
     const u = el.dataset.user;
-    const p = prompt('輸入「' + u + '」的新密碼:');
-    if (!p) return;
-    await api('/api/admin/user/password', { username: u, password: p }); done('已重設密碼');
+    const values = await openModal({
+      title: '重設密碼',
+      message: '替「' + u + '」設定新密碼。',
+      confirmText: '重設密碼',
+      fields: [
+        { id: 'password', label: '新密碼', type: 'password', autocomplete: 'new-password' },
+        { id: 'password2', label: '再次輸入', type: 'password', autocomplete: 'new-password' },
+      ],
+    });
+    if (!values) return;
+    if (!values.password || values.password !== values.password2) { showError('兩次輸入的密碼不一致'); return; }
+    await api('/api/admin/user/password', { username: u, password: values.password }); done('已重設密碼');
   },
   async delUser(el) {
     const u = el.dataset.user;
-    if (!confirm('確定刪除帳號「' + u + '」?')) return;
+    const values = await openModal({ title: '刪除帳號', message: '確定刪除「' + u + '」? 這會一併移除它的管理員身分。', confirmText: '刪除', danger: true });
+    if (!values) return;
     await api('/api/admin/user/delete', { username: u }); done('已刪除帳號');
   },
   async setLabel(el) {
     const id = el.dataset.id;
-    const l = prompt('輸入新的備註:');
-    if (l === null) return;
-    await api('/api/admin/discord/label', { id, label: l }); done('已更新備註');
+    const values = await openModal({
+      title: '更新 Discord 備註',
+      message: 'Discord ID: ' + id,
+      confirmText: '儲存',
+      fields: [{ id: 'label', label: '備註', value: el.dataset.labelValue || '' }],
+    });
+    if (values === null) return;
+    await api('/api/admin/discord/label', { id, label: values.label }); done('已更新備註');
   },
   async delDiscord(el) {
     const id = el.dataset.id;
-    if (!confirm('確定把 ' + id + ' 移出白名單?')) return;
+    const values = await openModal({ title: '移出 Discord 白名單', message: '確定把 ' + id + ' 移出白名單? 對方將無法再用 Discord 登入。', confirmText: '移除', danger: true });
+    if (!values) return;
     await api('/api/admin/discord/remove', { id }); done('已移除');
   },
   async delAdmin(el) {
     const s = el.dataset.subject;
-    if (!confirm('確定把 ' + s + ' 移出管理員?')) return;
+    const values = await openModal({ title: '移除管理員', message: '確定把 ' + s + ' 移出管理員名單? 請確認還有其他可登入管理員。', confirmText: '移除', danger: true });
+    if (!values) return;
     await api('/api/admin/admin/remove', { subject: s }); done('已移除管理員');
   },
 };
@@ -141,6 +266,13 @@ document.querySelector('main').addEventListener('click', (e) => {
   if (!btn) return;
   const fn = actions[btn.dataset.act];
   if (fn) fn(btn).catch(() => {});
+});
+
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === tab));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.dataset.panel === tab.dataset.tab));
+  });
 });
 
 document.getElementById('create-user').onclick = async () => {
