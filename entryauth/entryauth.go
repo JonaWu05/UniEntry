@@ -27,6 +27,8 @@ type Claims struct {
 	GlobalRoles    []string            `json:"global_roles,omitempty"`
 	AppRoles       map[string][]string `json:"app_roles,omitempty"`
 	AppPermissions map[string][]string `json:"app_permissions,omitempty"`
+	// CredFP 為簽發當下的密碼指紋,只有簽發端能計算與比對;其他服務不需解讀。
+	CredFP string `json:"cred_fp,omitempty"`
 	jwt.RegisteredClaims
 }
 

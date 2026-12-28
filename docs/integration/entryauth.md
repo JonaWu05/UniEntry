@@ -93,6 +93,7 @@ id := entryauth.SubjectFromClaims(claims)
 - 不要在服務內展開 role includes;UniEntry 簽發 JWT 前已展開完成。
 - `owner` 不自動擁有所有 app permissions。需要 app 權限時,在 UniEntry 的 `premission.json` 明確設定角色。
 - 權限不足時回 403,未登入或 token 無效時回 401 或導回 UniEntry login。
+- JWT 內的權限是登入當下的快照;會造成實際影響的操作,執行前應以[即時權限查詢 API](authorize.md) 再確認一次。
 
 ## Cookie 與 Redirect
 

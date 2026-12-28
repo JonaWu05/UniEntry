@@ -44,17 +44,27 @@ type Auth struct {
 
 	loginMu       sync.Mutex
 	loginAttempts map[string]*loginAttempt
+
+	authorizeLimit *rateLimiter // /api/authorize 的 per-subject 限流
 }
 
 // New 建立 Auth;需要設定(JWT/Discord)、帳號設定(可熱重載)、
 // 工具清單重載掛鉤(供 /api/admin/reload 一併重載 apps.yaml,可為 nil)
 // 與已登記服務網址(供跨服務登入導回白名單,可為 nil)。
 func New(cfg *config.Config, accounts *Accounts, permissions *permission.Registry, reloadApps func() error, appURLs func() []string) *Auth {
-	return &Auth{cfg: cfg, accounts: accounts, permissions: permissions, reloadApps: reloadApps, appURLs: appURLs, loginAttempts: map[string]*loginAttempt{}}
+	return &Auth{
+		cfg: cfg, accounts: accounts, permissions: permissions, reloadApps: reloadApps, appURLs: appURLs,
+		loginAttempts:  map[string]*loginAttempt{},
+		authorizeLimit: newRateLimiter(authorizeMaxPerWindow, authorizeWindow),
+	}
 }
 
-// IsAdmin 判斷 subject 是否為管理員(轉呼叫帳號設定;供 main 組裝頁面守門)。
+// IsAdmin 判斷 subject 是否為管理員(供 main 組裝頁面守門)。
+// 帳號已不存在時一律 false,不論 premission.json 或 admins 是否仍有其項目。
 func (a *Auth) IsAdmin(subject string) bool {
+	if _, exists := a.credential(subject); !exists {
+		return false
+	}
 	if a.permissions != nil {
 		authz := a.permissions.Resolve(subject)
 		for _, role := range authz.GlobalRoles {
@@ -71,6 +81,13 @@ func (a *Auth) IsAdmin(subject string) bool {
 // SignJWT 以指定的顯示名稱、登入方式與穩定身分鍵簽發一組 HS256 JWT。
 // Claims 型別與 entryauth 共用,確保簽發與驗證一致。
 func (a *Auth) SignJWT(username, loginType, subject string) (string, error) {
+	fp, _ := a.credential(subject)
+	return a.signJWT(username, loginType, subject, fp)
+}
+
+// signJWT 同 SignJWT,但由呼叫端指定密碼指紋。以密碼登入時須傳入「實際驗過的那份 hash」
+// 的指紋,避免驗證與簽發之間密碼剛好被改,使舊密碼換到新指紋。
+func (a *Auth) signJWT(username, loginType, subject, credFP string) (string, error) {
 	displayName := username
 	var globalRoles []string
 	var appRoles map[string][]string
@@ -85,6 +102,7 @@ func (a *Auth) SignJWT(username, loginType, subject string) (string, error) {
 		appPermissions = authz.AppPermissions
 	}
 	claims := entryauth.NewClaimsWithAuthz(displayName, loginType, subject, globalRoles, appRoles, appPermissions, a.cfg.JWTExpire)
+	claims.CredFP = credFP
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(a.cfg.JWTSecret)
 }
 
@@ -192,7 +210,8 @@ func (a *Auth) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := a.SignJWT(req.Username, "local", "local:"+req.Username)
+	subject := localPrefix + req.Username
+	token, err := a.signJWT(req.Username, "local", subject, a.credFingerprint(subject, hash))
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "簽發 token 失敗"})
 		return
@@ -223,6 +242,7 @@ func (a *Auth) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 
 // VerifyHandler 處理 GET /api/verify:讀 Authorization: Bearer 或認證 cookie → 驗 JWT →
 // 有效回 204 並附 X-Auth-* header,無效回 401。供反向代理 forward_auth / auth_request 使用。
+// 帳號已不存在或密碼已更改的 token 視為無效;不帶指紋的舊 token 只檢查帳號是否存在。
 func (a *Auth) VerifyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	tokenStr := entryauth.ExtractToken(r)
@@ -235,8 +255,13 @@ func (a *Auth) VerifyHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
+	subject := entryauth.SubjectFromClaims(claims)
+	if !a.sessionUsable(subject, claims.CredFP) {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
 	w.Header().Set("X-Auth-User", claims.Username)
-	w.Header().Set("X-Auth-Subject", entryauth.SubjectFromClaims(claims))
+	w.Header().Set("X-Auth-Subject", subject)
 	w.Header().Set("X-Auth-Login-Type", claims.LoginType)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -273,6 +298,7 @@ func (a *Auth) MeHandler(w http.ResponseWriter, r *http.Request) {
 
 // ChangeOwnPasswordHandler 處理 POST /api/me/password:登入者自助修改自己的密碼(僅本地帳號)。
 // 需驗舊密碼。Discord 登入者無密碼,一律拒絕。
+// 改密碼會使既有 token 的指紋失效,故成功後為目前的瀏覽器換發新 cookie。
 func (a *Auth) ChangeOwnPasswordHandler(w http.ResponseWriter, r *http.Request) {
 	id, ok := entryauth.FromContext(r.Context())
 	localUser, isLocal := strings.CutPrefix(id.Subject, "local:")
@@ -302,5 +328,6 @@ func (a *Auth) ChangeOwnPasswordHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	slog.Info("使用者自助修改密碼", "user", id.Username)
+	a.renewCookie(w, localUser, newHash)
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 }

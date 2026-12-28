@@ -242,3 +242,37 @@ func TestRemoveGroupMember(t *testing.T) {
 		t.Fatal("移出不存在的群組應回錯")
 	}
 }
+
+func TestRemoveSubject(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "premission.json")
+	if err := os.WriteFile(path, []byte(`{
+  "users": [{"subject":"local:a","name":"A","global_roles":["owner"]},{"subject":"local:b","name":"B","app_roles":{"x":["r"]}}],
+  "groups": {"g1":{"members":["local:a","local:b"],"app_roles":{"x":["r"]}},"g2":{"members":["local:a"],"global_roles":["admin"]}},
+  "apps": {"x":{"roles":{"r":{"permissions":["p"]}}}}
+}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RemoveSubject("local:a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if z := r.Resolve("local:a"); len(z.GlobalRoles)+len(z.AppRoles) != 0 {
+		t.Errorf("local:a 應已完全清除:%+v", z)
+	}
+	if !r.HasPermission("local:b", "x", "p") {
+		t.Error("local:b 不應受影響")
+	}
+	before, _ := os.Stat(path)
+	if err := r.RemoveSubject("local:none"); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.Stat(path); !os.SameFile(before, after) {
+		t.Error("沒有相關項目時不應寫檔")
+	}
+}

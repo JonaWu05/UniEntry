@@ -4,6 +4,7 @@
 //   - entryauth        :JWT 驗證(可被其他 Go 服務 import 的共用套件)
 //   - internal/config  :設定載入(env)與內網監聽驗證
 //   - internal/auth    :JWT 簽發、登入限流、Local/Discord 登入、/api/verify、帳號管理
+//   - internal/authzserver :內部權限查詢用的 HTTPS 埠(選用)
 //   - internal/apps    :工具清單(apps.yaml)載入與可見性過濾
 package main
 
@@ -24,6 +25,7 @@ import (
 	"github.com/JonaWu05/UniEntry/entryauth"
 	"github.com/JonaWu05/UniEntry/internal/apps"
 	"github.com/JonaWu05/UniEntry/internal/auth"
+	"github.com/JonaWu05/UniEntry/internal/authzserver"
 	"github.com/JonaWu05/UniEntry/internal/config"
 	"github.com/JonaWu05/UniEntry/internal/permission"
 )
@@ -79,6 +81,28 @@ func avatarInitial(name string) string {
 	return "U"
 }
 
+// startAuthz 依設定啟動內部權限查詢埠;未設定或啟動失敗時回傳 nil。
+func startAuthz(ctx context.Context, cfg *config.Config, au *auth.Auth) *http.Server {
+	z, err := config.LoadAuthz(cfg.Port)
+	if err != nil {
+		slog.Error("權限查詢設定錯誤,未啟用", "err", err)
+		return nil
+	}
+	if z == nil {
+		return nil
+	}
+	srv, err := authzserver.Start(ctx, cfg.Host, z.Port, z.CertFile, z.KeyFile, accessLogger(au.AuthorizeRoutes(z.AllowsSource)))
+	if err != nil {
+		slog.Error("權限查詢埠啟動失敗,未啟用", "err", err)
+		return nil
+	}
+	if z.AllowedCount() == 0 {
+		slog.Warn("AUTHZ_ALLOWED_IPS 未設定,所有權限查詢都會被拒絕")
+	}
+	slog.Info("權限查詢埠啟動", "addr", "https://"+srv.Addr, "allowed_sources", z.AllowedCount())
+	return srv
+}
+
 func main() {
 	// 結構化日誌:slog 文字格式輸出到 stderr(是否落檔由部署環境決定,程式不自管 log 檔)。
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
@@ -121,7 +145,8 @@ func main() {
 	// ===== 中介層 =====
 	// API 用:驗證失敗回 401 JSON;頁面用:驗證失敗導向登入頁(帶 ?redirect= 回得來)。
 	apiAuth := entryauth.Middleware(cfg.JWTSecret, entryauth.Options{})
-	pageAuth := entryauth.Middleware(cfg.JWTSecret, entryauth.Options{Unauthorized: entryauth.RedirectTo("/login")})
+	toLogin := entryauth.RedirectTo("/login")
+	pageAuth := entryauth.Middleware(cfg.JWTSecret, entryauth.Options{Unauthorized: toLogin})
 	// 寫入型 API 的輕量 CSRF 防線:POST 一律要求 application/json
 	protectedAPI := func(h http.HandlerFunc) http.Handler { return auth.RequireJSONContentType(apiAuth(h)) }
 	publicAPI := func(h http.HandlerFunc) http.Handler { return auth.RequireJSONContentType(h) }
@@ -162,10 +187,15 @@ func main() {
 		})
 	})))
 
-	// 管理頁:登入守門 + 管理員檢查,非管理員導回首頁(連頁面骨架都拿不到)。
+	// 管理頁:登入守門 + 管理員檢查,非管理員導回首頁(連頁面骨架都拿不到);
+	// 帳號已不存在或密碼已更改的舊 token 導向登入頁。
 	// 真正的資料防線仍在各 API endpoint(handler 內的 adminGuard)。
 	mux.Handle("GET /admin", pageAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, _ := entryauth.FromContext(r.Context())
+		if !au.SessionCurrent(id) {
+			toLogin(w, r)
+			return
+		}
 		if !au.IsAdmin(id.Subject) {
 			http.Redirect(w, r, "/", http.StatusFound)
 			return
@@ -211,12 +241,20 @@ func main() {
 	}()
 	slog.Info("UniEntry 啟動", "addr", "http://"+srv.Addr)
 
+	// 內部權限查詢埠(選用):任何設定或憑證問題都只停用此埠,登入服務照常運作。
+	authzSrv := startAuthz(ctx, cfg, au)
+
 	<-ctx.Done()
 	stop() // 還原預設訊號處理,讓再按一次 Ctrl-C 可強制結束
 	slog.Info("收到結束訊號,停止接收新連線並等待既有請求收尾")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if authzSrv != nil {
+		if err := authzSrv.Shutdown(shutdownCtx); err != nil {
+			slog.Error("權限查詢埠關閉逾時", "err", err)
+		}
+	}
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		slog.Error("HTTP 關閉逾時,強制結束", "err", err)
 	}

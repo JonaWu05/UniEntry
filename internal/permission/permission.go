@@ -237,6 +237,43 @@ func (r *Registry) RemoveGroupMember(group, subject string) error {
 	})
 }
 
+// RemoveSubject 移除 subject 的 users 項目與所有 group 成員身分,供刪除帳號時呼叫。
+// 沒有任何相關項目時為無操作(不寫檔)。
+func (r *Registry) RemoveSubject(subject string) error {
+	subject = strings.TrimSpace(subject)
+	return r.mutate(func(f *file) (bool, error) {
+		changed := false
+		users := f.Users[:0:0]
+		for _, u := range f.Users {
+			if strings.TrimSpace(u.Subject) == subject {
+				changed = true
+				continue
+			}
+			users = append(users, u)
+		}
+		f.Users = users
+		for name, g := range f.Groups {
+			members := g.Members[:0:0]
+			for _, m := range g.Members {
+				if strings.TrimSpace(m.Subject) != subject {
+					members = append(members, m)
+				}
+			}
+			if len(members) != len(g.Members) {
+				g.Members = members
+				f.Groups[name] = g
+				changed = true
+			}
+		}
+		return changed, nil
+	})
+}
+
+// HasPermission 判斷 subject 目前在 app 是否具備 permission(完全相符,不支援萬用字元)。
+func (r *Registry) HasPermission(subject, app, permission string) bool {
+	return contains(r.Resolve(subject).AppPermissions[app], permission)
+}
+
 // mutate 以 read-modify-write 更新 premission.json:讀檔 → fn 修改(回傳是否有變動與錯誤)
 // → 有變動才原子寫回並就地重載快照。整個過程持寫鎖以序列化並發變動。
 // 與 internal/auth 的 Accounts.mutate 同一套路(此檔無密鑰,故權限用 0o644)。

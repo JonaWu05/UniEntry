@@ -30,6 +30,7 @@
 - **首頁工具清單**:apps.yaml 設定名稱/說明/連結,可依 subject 限制可見性
 - **帳號管理頁**:管理員增刪帳號、Discord 白名單、管理員名單,熱重載設定(免重啟)
 - **`GET /api/verify`**:給反向代理 forward_auth / auth_request 用的驗證端點
+- **`POST /api/authorize`**:在獨立的內網 HTTPS 埠即時查詢目前權限,供高風險操作執行前確認(選用)
 - 登入後 `?redirect=` 導回原網頁(站內路徑或 apps.yaml 登記過的服務網址)
 
 ## 快速開始
@@ -65,6 +66,8 @@ make run
 | `COOKIE_SECURE` | https 部署時設 true |
 | `COOKIE_DOMAIN` | 選填;認證 cookie 的共享父網域,如 `lab.home.arpa`;裸 IP 不可用 |
 | `TRUSTED_PROXIES` | 信任的反向代理(IP/CIDR),來源在名單內才採信 X-Forwarded-For |
+| `AUTHZ_TLS_CERT` / `AUTHZ_TLS_KEY` | 選填;權限查詢埠的憑證與私鑰路徑,兩者皆設定才啟用 |
+| `AUTHZ_ALLOWED_IPS` / `AUTHZ_PORT` | 可查詢權限的來源(IP/CIDR,留空全部拒絕)/ 埠號,預設 8443 |
 
 
 ## 集中式授權
@@ -106,6 +109,7 @@ Cookie 共享有兩種安全部署方式:
 更多接入細節:
 
 - [entryauth 接入指南](docs/integration/entryauth.md)
+- [即時權限查詢 API](docs/integration/authorize.md)
 - [nginx 反向代理與跨子網域 SSO](docs/integration/nginx-reverse-proxy-sso.md)
 
 ## 目錄結構

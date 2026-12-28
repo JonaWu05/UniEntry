@@ -120,7 +120,7 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	c.trustedProxies, err = parseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))
+	c.trustedProxies, err = parseIPList("TRUSTED_PROXIES", os.Getenv("TRUSTED_PROXIES"))
 	if err != nil {
 		return nil, err
 	}
@@ -135,10 +135,15 @@ func (c *Config) Addr() string {
 
 // IsTrustedProxy 判斷某 IP 是否為信任的反向代理(供決定是否採信 X-Forwarded-For)。
 func (c *Config) IsTrustedProxy(ip net.IP) bool {
+	return containsIP(c.trustedProxies, ip)
+}
+
+// containsIP 判斷 ip 是否落在任一網段內。
+func containsIP(nets []*net.IPNet, ip net.IP) bool {
 	if ip == nil {
 		return false
 	}
-	for _, n := range c.trustedProxies {
+	for _, n := range nets {
 		if n.Contains(ip) {
 			return true
 		}
@@ -193,9 +198,9 @@ func parseCookieDomain(raw string) (string, error) {
 	return strings.ToLower(domain), nil
 }
 
-// parseTrustedProxies 解析 TRUSTED_PROXIES(逗號分隔的 IP 或 CIDR)為網段清單。
-// 留空回傳 nil,等同不信任任何代理;格式錯誤即回錯。
-func parseTrustedProxies(raw string) ([]*net.IPNet, error) {
+// parseIPList 解析環境變數 key 的值(逗號分隔的 IP 或 CIDR)為網段清單。
+// 留空回傳 nil(不含任何 IP);格式錯誤即回錯。
+func parseIPList(key, raw string) ([]*net.IPNet, error) {
 	var out []*net.IPNet
 	for _, p := range strings.Split(raw, ",") {
 		p = strings.TrimSpace(p)
@@ -206,7 +211,7 @@ func parseTrustedProxies(raw string) ([]*net.IPNet, error) {
 			// 單一 IP:轉成 /32(IPv4)或 /128(IPv6)網段
 			ip := net.ParseIP(p)
 			if ip == nil {
-				return nil, fmt.Errorf("TRUSTED_PROXIES 含無法解析的 IP:%q", p)
+				return nil, fmt.Errorf("%s 含無法解析的 IP:%q", key, p)
 			}
 			bits := 32
 			if ip.To4() == nil {
@@ -217,7 +222,7 @@ func parseTrustedProxies(raw string) ([]*net.IPNet, error) {
 		}
 		_, n, err := net.ParseCIDR(p)
 		if err != nil {
-			return nil, fmt.Errorf("TRUSTED_PROXIES 含無法解析的 CIDR %q:%w", p, err)
+			return nil, fmt.Errorf("%s 含無法解析的 CIDR %q:%w", key, p, err)
 		}
 		out = append(out, n)
 	}

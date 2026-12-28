@@ -16,6 +16,7 @@ type Identity struct {
 	AppRoles       map[string][]string // app id -> roles
 	AppPermissions map[string][]string // app id -> expanded permissions
 	ExpiresAt      time.Time           // token 到期時間;舊 token 無 exp 時為 zero value
+	CredFP         string              // 密碼指紋,供簽發端判斷 token 是否已因改密碼失效
 }
 
 // HasGlobalRole 判斷登入者是否具備指定全域角色。
@@ -121,6 +122,7 @@ func Middleware(secret []byte, opts Options) func(http.Handler) http.Handler {
 				GlobalRoles:    cloneList(claims.GlobalRoles),
 				AppRoles:       cloneMapList(claims.AppRoles),
 				AppPermissions: cloneMapList(claims.AppPermissions),
+				CredFP:         claims.CredFP,
 			}
 			if claims.ExpiresAt != nil {
 				id.ExpiresAt = claims.ExpiresAt.Time

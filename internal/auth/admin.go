@@ -9,15 +9,35 @@ import (
 	"github.com/JonaWu05/UniEntry/entryauth"
 )
 
-// adminGuard 確認呼叫者為管理員,並回傳其身分;否則回 403。
-// 中介層(entryauth.Middleware)只驗 JWT,管理權限一律在此再驗一次。
+// adminGuard 確認呼叫者為管理員,並回傳其身分。
+// 中介層(entryauth.Middleware)只驗 JWT,帳號現況與管理權限一律在此再驗一次:
+// 帳號不存在、密碼已更改或 token 不帶指紋回 401(需重新登入),非管理員回 403。
 func (a *Auth) adminGuard(w http.ResponseWriter, r *http.Request) (entryauth.Identity, bool) {
 	id, ok := entryauth.FromContext(r.Context())
-	if ok && a.IsAdmin(id.Subject) {
-		return id, true
+	if !ok || !a.SessionCurrent(id) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "登入已失效,請重新登入"})
+		return entryauth.Identity{}, false
 	}
-	writeJSON(w, http.StatusForbidden, map[string]any{"error": "需要管理員權限"})
-	return entryauth.Identity{}, false
+	if !a.IsAdmin(id.Subject) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "需要管理員權限"})
+		return entryauth.Identity{}, false
+	}
+	return id, true
+}
+
+// purgePermissions 清除 subject 在權限設定中的角色與群組成員身分。
+// 於刪除帳號「之前」呼叫:清理失敗就中止刪除,管理員可直接重試;
+// 若順序相反,失敗時帳號已不存在而無法重試,殘留角色會被之後的同名帳號繼承。
+func (a *Auth) purgePermissions(w http.ResponseWriter, subject string) bool {
+	if a.permissions == nil {
+		return true
+	}
+	if err := a.permissions.RemoveSubject(subject); err != nil {
+		slog.Error("清除權限設定失敗,已中止刪除", "subject", subject, "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "清除權限設定失敗,帳號未刪除:" + err.Error()})
+		return false
+	}
+	return true
 }
 
 // ReloadHandler 處理 POST /api/admin/reload:重新載入帳號設定與工具清單(免重啟)。
@@ -194,10 +214,13 @@ func (a *Auth) SetUserPasswordHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slog.Info("管理員重設帳號密碼", "by", id.Username, "user", req.Username)
+	if id.Subject == localPrefix+req.Username {
+		a.renewCookie(w, req.Username, hash)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 }
 
-// DeleteUserHandler 處理 POST /api/admin/user/delete:刪除本地帳號。
+// DeleteUserHandler 處理 POST /api/admin/user/delete:刪除本地帳號及其角色與群組成員身分。
 // 自我保護:不可刪除自己(避免把自己鎖在外面);
 // 若該帳號是「最後一位管理員」也拒絕(刪除會連帶移除其管理員身分,造成鎖死)。
 func (a *Auth) DeleteUserHandler(w http.ResponseWriter, r *http.Request) {
@@ -218,6 +241,13 @@ func (a *Auth) DeleteUserHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.accounts.IsAdmin(subject) && len(a.accounts.AdminSubjects()) <= 1 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不可刪除最後一位管理員的帳號"})
+		return
+	}
+	if !a.accounts.HasUser(req.Username) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "帳號不存在:" + req.Username})
+		return
+	}
+	if !a.purgePermissions(w, subject) {
 		return
 	}
 	if err := a.accounts.DeleteUser(req.Username); err != nil {
@@ -270,7 +300,8 @@ func (a *Auth) SetDiscordLabelHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 }
 
-// RemoveDiscordHandler 處理 POST /api/admin/discord/remove:移出 Discord 登入白名單。
+// RemoveDiscordHandler 處理 POST /api/admin/discord/remove:移出 Discord 登入白名單,
+// 並清除其角色與群組成員身分。
 // 自我保護:不可移除自己;若該 ID 是最後一位管理員也拒絕(移除白名單會連帶移除管理員身分)。
 func (a *Auth) RemoveDiscordHandler(w http.ResponseWriter, r *http.Request) {
 	id, ok := a.adminGuard(w, r)
@@ -283,13 +314,17 @@ func (a *Auth) RemoveDiscordHandler(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	subject := "discord:" + req.ID
+	req.ID = strings.TrimSpace(req.ID)
+	subject := discordPrefix + req.ID
 	if subject == id.Subject {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不可移除自己"})
 		return
 	}
 	if a.accounts.IsAdmin(subject) && len(a.accounts.AdminSubjects()) <= 1 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不可移除最後一位管理員"})
+		return
+	}
+	if !a.purgePermissions(w, subject) {
 		return
 	}
 	if err := a.accounts.RemoveDiscord(req.ID); err != nil {
