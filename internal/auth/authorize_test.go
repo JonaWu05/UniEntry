@@ -21,7 +21,7 @@ import (
 
 const controlBody = `{"app":"vigild","permission":"service.control"}`
 
-// newAuthzAuth 建立測試用 Auth:boss 為 premission.json 的 owner 兼 operator、
+// newAuthzAuth 建立測試用 Auth:boss 為 premission.json 的 owner 兼 operator、root 為另一位 owner、
 // alice 為 accounts.json 的管理員(無 vigild 權限)、discord:123 為 ops 群組的 operator。
 func newAuthzAuth(t *testing.T) *Auth {
 	t.Helper()
@@ -38,12 +38,13 @@ func newAuthzAuth(t *testing.T) *Auth {
 		return p
 	}
 	accounts, err := LoadAccounts(write("accounts.json", fmt.Sprintf(
-		`{"local":{"boss":%q,"alice":%q},"discord_allowed":[{"id":"123","label":"d"}],"admins":["local:alice"]}`, hash, hash)))
+		`{"local":{"boss":%q,"alice":%q,"root":%q},"discord_allowed":[{"id":"123","label":"d"}],"admins":["local:alice"]}`, hash, hash, hash)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	perms, err := permission.Load(write("premission.json", `{
-  "users": [{"subject":"local:boss","name":"Boss","global_roles":["owner"],"app_roles":{"vigild":["operator"]}}],
+  "users": [{"subject":"local:boss","name":"Boss","global_roles":["owner"],"app_roles":{"vigild":["operator"]}},
+    {"subject":"local:root","name":"Root","global_roles":["owner"]}],
   "groups": {"ops":{"members":[{"subject":"discord:123","name":"d"},{"subject":"local:boss","name":"Boss"}],"app_roles":{"vigild":["operator"]}}},
   "apps": {"vigild":{"roles":{"viewer":{"permissions":["status.read"]},"operator":{"includes":["viewer"],"permissions":["service.control"]}}}}
 }`))
@@ -257,11 +258,11 @@ func verifyCode(a *Auth, token string) int { return withToken(a.VerifyHandler, t
 
 func TestDeletedOwner_LosesEverything(t *testing.T) {
 	a := newAuthzAuth(t)
-	boss, alice := mustSign(t, a, "local", "local:boss"), mustSign(t, a, "local", "local:alice")
+	boss, root := mustSign(t, a, "local", "local:boss"), mustSign(t, a, "local", "local:root")
 	if w := withToken(a.OverviewHandler, boss, ""); w.Code != 200 {
 		t.Fatalf("前提:owner 應可使用管理 API,得到 %d", w.Code)
 	}
-	if w := withToken(a.DeleteUserHandler, alice, `{"username":"boss"}`); w.Code != 200 {
+	if w := withToken(a.DeleteUserHandler, root, `{"username":"boss"}`); w.Code != 200 {
 		t.Fatalf("刪除應成功:%s", w.Body)
 	}
 
@@ -291,7 +292,7 @@ func TestDeletedOwner_LosesEverything(t *testing.T) {
 	}
 
 	// 重建同名帳號:舊 token 不得復活
-	if w := withToken(a.CreateUserHandler, alice, `{"username":"boss","password":"pw123"}`); w.Code != 200 {
+	if w := withToken(a.CreateUserHandler, root, `{"username":"boss","password":"pw123"}`); w.Code != 200 {
 		t.Fatal(w.Body)
 	}
 	if c := verifyCode(a, boss); c != 401 {
@@ -381,7 +382,7 @@ func TestPasswordChange_InvalidatesOldTokens(t *testing.T) {
 	}
 
 	// 管理員重設他人密碼:對方失效,且不得把對方的 cookie 發給管理員
-	w = withToken(a.SetUserPasswordHandler, mustSign(t, a, "local", "local:alice"), `{"username":"boss","password":"new"}`)
+	w = withToken(a.SetUserPasswordHandler, mustSign(t, a, "local", "local:root"), `{"username":"boss","password":"new"}`)
 	if w.Code != 200 || len(w.Result().Cookies()) != 0 {
 		t.Errorf("重設他人密碼不應換發 cookie,得到 %d", w.Code)
 	}

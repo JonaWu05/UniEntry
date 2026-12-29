@@ -132,7 +132,9 @@ func (a *Accounts) mutate(fn func(*accountsFile) error) error {
 }
 
 // CreateUser 新增一個本地帳號(帳號已存在則回錯)。hash 須為呼叫端先算好的 bcrypt hash。
+// 名稱先去除前後空白:載入時會 trim,不處理會使 " a" 與既有的 "a" 成為同一帳號。
 func (a *Accounts) CreateUser(username, hash string) error {
+	username = strings.TrimSpace(username)
 	if err := ValidateUsername(username); err != nil {
 		return err
 	}

@@ -76,6 +76,8 @@ make run
 
 `owner` / `admin` 可作為 UniEntry 管理頁權限來源,但 **owner 不會自動擁有所有 app permissions**;app 權限仍需透過 `app_roles` 明確設定,避免全域最高權限意外變成所有服務的萬用通行證。
 
+只有 owner 可以變更 owner 的帳號、密碼、Discord 白名單、管理員身分與群組,也只有 owner 可以把人加入帶有 `owner` 角色的群組;一般管理員(`accounts.json` 的 `admins` 或全域角色 `admin`)操作時會得到 403。其他帳號與群組仍可由一般管理員管理,因此高風險權限請直接指派給 owner,不要放在群組裡。
+
 舊 JWT 只有 `username` / `login_type` / `sub` 時仍可驗證,只是 roles / permissions 會是空集合。
 
 ## 其他服務接入

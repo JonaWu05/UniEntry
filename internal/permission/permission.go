@@ -274,6 +274,14 @@ func (r *Registry) HasPermission(subject, app, permission string) bool {
 	return contains(r.Resolve(subject).AppPermissions[app], permission)
 }
 
+// GroupHasGlobalRole 判斷 group 是否帶有指定的全域角色;group 不存在時為 false。
+func (r *Registry) GroupHasGlobalRole(group, role string) bool {
+	r.mu.RLock()
+	s := r.snap
+	r.mu.RUnlock()
+	return contains(s.groups[group].GlobalRoles, role)
+}
+
 // mutate 以 read-modify-write 更新 premission.json:讀檔 → fn 修改(回傳是否有變動與錯誤)
 // → 有變動才原子寫回並就地重載快照。整個過程持寫鎖以序列化並發變動。
 // 與 internal/auth 的 Accounts.mutate 同一套路(此檔無密鑰,故權限用 0o644)。

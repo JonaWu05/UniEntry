@@ -124,7 +124,11 @@ func (a *Auth) AddGroupMemberHandler(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if err := ValidateSubject(strings.TrimSpace(req.Subject)); err != nil {
+	req.Group, req.Subject = strings.TrimSpace(req.Group), strings.TrimSpace(req.Subject)
+	if !a.guardOwner(w, id, req.Subject) || !a.guardOwnerGroup(w, id, req.Group) {
+		return
+	}
+	if err := ValidateSubject(req.Subject); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
@@ -153,6 +157,10 @@ func (a *Auth) RemoveGroupMemberHandler(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	req.Group, req.Subject = strings.TrimSpace(req.Group), strings.TrimSpace(req.Subject)
+	if !a.guardOwner(w, id, req.Subject) {
+		return
+	}
 	if err := a.permissions.RemoveGroupMember(req.Group, req.Subject); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
@@ -172,6 +180,10 @@ func (a *Auth) CreateUserHandler(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 	}
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if !a.guardOwner(w, id, localPrefix+req.Username) {
 		return
 	}
 	if err := ValidateUsername(req.Username); err != nil {
@@ -204,6 +216,10 @@ func (a *Auth) SetUserPasswordHandler(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	req.Username = strings.TrimSpace(req.Username)
+	if !a.guardOwner(w, id, localPrefix+req.Username) {
+		return
+	}
 	hash, err := HashPassword(req.Password)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
@@ -234,7 +250,11 @@ func (a *Auth) DeleteUserHandler(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	subject := "local:" + req.Username
+	req.Username = strings.TrimSpace(req.Username)
+	subject := localPrefix + req.Username
+	if !a.guardOwner(w, id, subject) {
+		return
+	}
 	if subject == id.Subject {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不可刪除自己的帳號"})
 		return
@@ -271,6 +291,10 @@ func (a *Auth) AddDiscordHandler(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	req.ID = strings.TrimSpace(req.ID)
+	if !a.guardOwner(w, id, discordPrefix+req.ID) {
+		return
+	}
 	if err := a.accounts.AddDiscord(req.ID, req.Label); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
@@ -290,6 +314,10 @@ func (a *Auth) SetDiscordLabelHandler(w http.ResponseWriter, r *http.Request) {
 		Label string `json:"label"`
 	}
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+	req.ID = strings.TrimSpace(req.ID)
+	if !a.guardOwner(w, id, discordPrefix+req.ID) {
 		return
 	}
 	if err := a.accounts.SetDiscordLabel(req.ID, req.Label); err != nil {
@@ -316,6 +344,9 @@ func (a *Auth) RemoveDiscordHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	req.ID = strings.TrimSpace(req.ID)
 	subject := discordPrefix + req.ID
+	if !a.guardOwner(w, id, subject) {
+		return
+	}
 	if subject == id.Subject {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "不可移除自己"})
 		return
@@ -347,6 +378,10 @@ func (a *Auth) AddAdminHandler(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	req.Subject = strings.TrimSpace(req.Subject)
+	if !a.guardOwner(w, id, req.Subject) {
+		return
+	}
 	if err := a.accounts.AddAdmin(req.Subject); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
@@ -366,6 +401,10 @@ func (a *Auth) RemoveAdminHandler(w http.ResponseWriter, r *http.Request) {
 		Subject string `json:"subject"`
 	}
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+	req.Subject = strings.TrimSpace(req.Subject)
+	if !a.guardOwner(w, id, req.Subject) {
 		return
 	}
 	if req.Subject == id.Subject {
