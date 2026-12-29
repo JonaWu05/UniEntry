@@ -2,6 +2,8 @@ module github.com/JonaWu05/UniEntry
 
 go 1.26
 
+toolchain go1.26.12
+
 require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/joho/godotenv v1.5.1
