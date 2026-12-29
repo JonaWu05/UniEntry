@@ -43,6 +43,7 @@ func (w *statusWriter) WriteHeader(code int) {
 
 // accessLogger 以 slog 輸出存取紀錄。依狀態分級:5xx→Error、4xx→Warn;
 // 靜態資源降為 Debug(預設等級下隱藏);健康檢查不記錄以免灌爆日誌。
+// 只記路徑、不記 query:OAuth 回呼的 query 帶有 code 與 state,不可落入日誌。
 func accessLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -63,7 +64,7 @@ func accessLogger(next http.Handler) http.Handler {
 		slog.Log(r.Context(), level, "request",
 			"status", sw.status,
 			"method", r.Method,
-			"path", r.URL.RequestURI(),
+			"path", r.URL.EscapedPath(),
 			"ip", r.RemoteAddr,
 			"latency", time.Since(start).String(),
 		)
