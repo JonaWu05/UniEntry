@@ -71,6 +71,17 @@ func accessLogger(next http.Handler) http.Handler {
 	})
 }
 
+// securityHeaders 禁止其他網頁嵌入本站頁面,避免管理頁被疊在別的畫面下誘導點擊。
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
+}
+
 func avatarInitial(name string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -145,9 +156,14 @@ func main() {
 
 	// ===== 中介層 =====
 	// API 用:驗證失敗回 401 JSON;頁面用:驗證失敗導向登入頁(帶 ?redirect= 回得來)。
-	apiAuth := entryauth.Middleware(cfg.JWTSecret, entryauth.Options{})
+	// 兩者都會再確認帳號仍存在、密碼未更改,失效的 token 視同未登入。
+	jwtAPI := entryauth.Middleware(cfg.JWTSecret, entryauth.Options{})
+	currentAPI := au.RequireCurrentSession(nil)
+	apiAuth := func(h http.Handler) http.Handler { return jwtAPI(currentAPI(h)) }
 	toLogin := entryauth.RedirectTo("/login")
-	pageAuth := entryauth.Middleware(cfg.JWTSecret, entryauth.Options{Unauthorized: toLogin})
+	jwtPage := entryauth.Middleware(cfg.JWTSecret, entryauth.Options{Unauthorized: toLogin})
+	currentPage := au.RequireCurrentSession(toLogin)
+	pageAuth := func(h http.Handler) http.Handler { return jwtPage(currentPage(h)) }
 	// 寫入型 API 的輕量 CSRF 防線:POST 一律要求 application/json
 	protectedAPI := func(h http.HandlerFunc) http.Handler { return auth.RequireJSONContentType(apiAuth(h)) }
 	publicAPI := func(h http.HandlerFunc) http.Handler { return auth.RequireJSONContentType(h) }
@@ -188,15 +204,10 @@ func main() {
 		})
 	})))
 
-	// 管理頁:登入守門 + 管理員檢查,非管理員導回首頁(連頁面骨架都拿不到);
-	// 帳號已不存在或密碼已更改的舊 token 導向登入頁。
+	// 管理頁:登入守門 + 管理員檢查,非管理員導回首頁(連頁面骨架都拿不到)。
 	// 真正的資料防線仍在各 API endpoint(handler 內的 adminGuard)。
 	mux.Handle("GET /admin", pageAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, _ := entryauth.FromContext(r.Context())
-		if !au.SessionCurrent(id) {
-			toLogin(w, r)
-			return
-		}
 		if !au.IsAdmin(id.Subject) {
 			http.Redirect(w, r, "/", http.StatusFound)
 			return
@@ -223,7 +234,7 @@ func main() {
 	// ===== 啟動服務並支援優雅關閉 =====
 	srv := &http.Server{
 		Addr:    cfg.Addr(),
-		Handler: accessLogger(mux),
+		Handler: accessLogger(securityHeaders(mux)),
 		// ReadHeaderTimeout 是 slowloris(慢速送標頭佔住連線)的主要防線。
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,

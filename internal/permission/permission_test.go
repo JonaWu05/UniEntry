@@ -1,6 +1,7 @@
 package permission
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -274,5 +275,85 @@ func TestRemoveSubject(t *testing.T) {
 	}
 	if after, _ := os.Stat(path); !os.SameFile(before, after) {
 		t.Error("沒有相關項目時不應寫檔")
+	}
+}
+
+func TestAddGroupMemberAs(t *testing.T) {
+	const policy = `{
+  "users": [
+    {"subject":"local:ed","name":"e","app_roles":{"doc":["editor"]}},
+    {"subject":"local:none","name":"n"}
+  ],
+  "groups": {
+    "viewers": {"members":[],"app_roles":{"doc":["viewer"]}},
+    "editors": {"members":[],"app_roles":{"doc":["editor"]}},
+    "admins":  {"members":[],"app_roles":{"doc":["admin"]}},
+    "bare":    {"members":[],"app_roles":{"doc":["special"]}},
+    "mixed":   {"members":[],"app_roles":{"doc":["viewer"],"music":["listener"]}},
+    "portal":  {"members":[],"global_roles":["admin"]},
+    "owners":  {"members":[],"global_roles":["owner"]},
+    "empty":   {"members":[]}
+  },
+  "apps": {
+    "doc": {"roles":{"viewer":{"permissions":["r"]},"editor":{"includes":["viewer"],"permissions":["w"]},"admin":{"includes":["editor"],"permissions":["s"]},"special":{}}},
+    "music": {"roles":{"listener":{"permissions":["play"]}}}
+  }
+}`
+	path := filepath.Join(t.TempDir(), "premission.json")
+	if err := os.WriteFile(path, []byte(policy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		grantor, group string
+		ok             bool
+	}{
+		{"local:ed", "viewers", true}, // 經 includes 擁有
+		{"local:ed", "editors", true},
+		{"local:ed", "admins", false},
+		{"local:ed", "bare", false}, // 沒有權限定義的角色也須實際擁有
+		{"local:ed", "mixed", false},
+		{"local:ed", "portal", true}, // 呼叫端已確認是管理員
+		{"local:ed", "owners", false},
+		{"local:none", "viewers", false},
+		{"local:none", "empty", true},
+	} {
+		err := r.AddGroupMemberAs(tt.grantor, tt.group, "local:new")
+		if tt.ok && err != nil || !tt.ok && !errors.Is(err, ErrGrantExceeds) {
+			t.Errorf("%s → %s:允許應為 %v,得到 %v", tt.grantor, tt.group, tt.ok, err)
+		}
+	}
+
+	// 群組在磁碟上已被提高權限但尚未重新載入時,以磁碟內容判斷
+	if err := os.WriteFile(path, []byte(strings.Replace(policy, `"empty":   {"members":[]}`, `"empty":{"members":[],"app_roles":{"doc":["admin"]}}`, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AddGroupMemberAs("local:none", "empty", "local:x"); !errors.Is(err, ErrGrantExceeds) {
+		t.Errorf("應以磁碟上的群組權限判斷,得到 %v", err)
+	}
+}
+
+// 設定檔語意有誤時,管理頁的變更必須失敗且不得改寫檔案。
+func TestMutate_InvalidPolicyLeavesFileUntouched(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "premission.json")
+	if err := os.WriteFile(path, []byte(`{"groups":{"g":{"members":[]}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := `{"groups":{"g":{"members":[],"app_roles":{"nope":["x"]}}}}`
+	if err := os.WriteFile(path, []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AddGroupMember("g", "local:a", ""); err == nil {
+		t.Error("應回傳錯誤")
+	}
+	if got, _ := os.ReadFile(path); string(got) != bad {
+		t.Errorf("檔案不應被改寫:%s", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -80,10 +81,23 @@ func ValidateSubject(subject string) error {
 	return fmt.Errorf("身分鍵格式錯誤,須為 local:<帳號> 或 discord:<ID>:%s", subject)
 }
 
-// HashPassword 把明文密碼轉成 bcrypt hash(CPU 密集,刻意在鎖外呼叫)。
+// 新密碼長度限制。上限為 bcrypt 的輸入上限,以位元組計。
+const (
+	minPasswordLen   = 8
+	maxPasswordBytes = 72
+)
+
+// HashPassword 檢查新密碼長度並轉成 bcrypt hash(CPU 密集,刻意在鎖外呼叫)。
+// 只在設定密碼時使用,既有的較短密碼仍可登入。
 func HashPassword(password string) (string, error) {
 	if password == "" {
 		return "", fmt.Errorf("密碼不可為空")
+	}
+	if utf8.RuneCountInString(password) < minPasswordLen {
+		return "", fmt.Errorf("密碼至少需要 %d 個字元", minPasswordLen)
+	}
+	if len(password) > maxPasswordBytes {
+		return "", fmt.Errorf("密碼過長(上限 %d 位元組)", maxPasswordBytes)
 	}
 	b, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {

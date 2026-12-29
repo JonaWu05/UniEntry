@@ -55,3 +55,20 @@ func TestAccessLoggerOmitsQuery(t *testing.T) {
 		})
 	}
 }
+
+func TestSecurityHeaders(t *testing.T) {
+	w := httptest.NewRecorder()
+	securityHeaders(http.NotFoundHandler()).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin", nil))
+	for k, want := range map[string]string{
+		"Content-Security-Policy": "frame-ancestors 'none'",
+		"X-Frame-Options":         "DENY",
+		"X-Content-Type-Options":  "nosniff",
+	} {
+		if got := w.Header().Get(k); got != want {
+			t.Errorf("%s = %q,應為 %q", k, got, want)
+		}
+	}
+	if w.Code != http.StatusNotFound {
+		t.Errorf("不應改變狀態碼,得到 %d", w.Code)
+	}
+}

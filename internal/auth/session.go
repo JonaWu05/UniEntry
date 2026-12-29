@@ -42,7 +42,7 @@ func (a *Auth) credential(subject string) (fp string, exists bool) {
 	return "", false
 }
 
-// SessionCurrent 嚴格判斷登入狀態是否仍有效,供管理功能與 /api/authorize 使用:
+// SessionCurrent 嚴格判斷登入狀態是否仍有效,供頁面、管理功能與 /api/authorize 使用:
 // token 須有到期時間、帳號仍存在,且本地帳號的指紋須與目前密碼相符(缺少指紋視為不符)。
 func (a *Auth) SessionCurrent(id entryauth.Identity) bool {
 	if id.ExpiresAt.IsZero() {
@@ -50,6 +50,25 @@ func (a *Auth) SessionCurrent(id entryauth.Identity) bool {
 	}
 	fp, exists := a.credential(id.Subject)
 	return exists && hmac.Equal([]byte(fp), []byte(id.CredFP))
+}
+
+// RequireCurrentSession 建立中介層,以 SessionCurrent 擋下帳號已不存在或密碼已更改的 token。
+// 須置於 entryauth.Middleware 之後;onFail 為 nil 時回 401 JSON。
+func (a *Auth) RequireCurrentSession(onFail http.HandlerFunc) func(http.Handler) http.Handler {
+	if onFail == nil {
+		onFail = func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "登入已失效,請重新登入"})
+		}
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if id, ok := entryauth.FromContext(r.Context()); !ok || !a.SessionCurrent(id) {
+				onFail(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // sessionUsable 為 /api/verify 用的寬鬆判斷:帳號須存在;token 帶指紋時須相符,

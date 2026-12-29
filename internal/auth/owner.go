@@ -34,13 +34,3 @@ func (a *Auth) guardOwner(w http.ResponseWriter, actor entryauth.Identity, subje
 	writeJSON(w, http.StatusForbidden, map[string]any{"error": "只有 owner 可以變更 owner 的帳號"})
 	return false
 }
-
-// guardOwnerGroup 限制只有 owner 可以把成員加入帶有 owner 角色的群組。
-func (a *Auth) guardOwnerGroup(w http.ResponseWriter, actor entryauth.Identity, group string) bool {
-	if !a.permissions.GroupHasGlobalRole(group, ownerRole) || a.isOwner(actor.Subject) {
-		return true
-	}
-	slog.Warn("拒絕一般管理員加入 owner 群組成員", "by", actor.Subject, "group", group)
-	writeJSON(w, http.StatusForbidden, map[string]any{"error": "只有 owner 可以變更 owner 群組的成員"})
-	return false
-}

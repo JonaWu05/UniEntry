@@ -1,12 +1,15 @@
 package auth
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
 
 	"github.com/JonaWu05/UniEntry/entryauth"
+	"github.com/JonaWu05/UniEntry/internal/permission"
 )
 
 // adminGuard 確認呼叫者為管理員,並回傳其身分。
@@ -40,31 +43,37 @@ func (a *Auth) purgePermissions(w http.ResponseWriter, subject string) bool {
 	return true
 }
 
-// ReloadHandler 處理 POST /api/admin/reload:重新載入帳號設定與工具清單(免重啟)。
-// 任一檔解析失敗即回 400 並保留原有設定。
+// ReloadHandler 處理 POST /api/admin/reload:重新載入帳號、權限設定與工具清單(免重啟)。
+// 帳號與權限一起生效:任一檔解析失敗即回 400,兩者都保留原有設定。
+// 工具清單不影響授權,失敗時仍回 200 並以 warning 說明,不阻擋權限變更生效。
 func (a *Auth) ReloadHandler(w http.ResponseWriter, r *http.Request) {
 	id, ok := a.adminGuard(w, r)
 	if !ok {
 		return
 	}
-	if err := a.accounts.Reload(); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "帳號設定重新載入失敗:" + err.Error()})
+	err := a.accounts.reloadThen(func() error {
+		if a.permissions == nil {
+			return nil
+		}
+		if err := a.permissions.Reload(); err != nil {
+			return fmt.Errorf("權限設定:%w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		slog.Warn("重新載入失敗,保留原有設定", "by", id.Username, "err", err)
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "重新載入失敗,帳號與權限都維持原設定。" + err.Error()})
 		return
 	}
+	resp := map[string]any{"status": "ok"}
 	if a.reloadApps != nil {
 		if err := a.reloadApps(); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "工具清單重新載入失敗:" + err.Error()})
-			return
-		}
-	}
-	if a.permissions != nil {
-		if err := a.permissions.Reload(); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "權限設定重新載入失敗:" + err.Error()})
-			return
+			slog.Warn("工具清單重新載入失敗,保留原有清單", "by", id.Username, "err", err)
+			resp["warning"] = "帳號與權限已重新載入,但工具清單未更新:" + err.Error()
 		}
 	}
 	slog.Info("設定已由管理員手動重新載入", "by", id.Username)
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // OverviewHandler 處理 GET /api/admin/overview:回傳帳號 / 白名單 / 管理員總覽(不含任何密碼 hash)。
@@ -108,6 +117,7 @@ func (a *Auth) OverviewHandler(w http.ResponseWriter, r *http.Request) {
 
 // AddGroupMemberHandler 處理 POST /api/admin/group/member/add:把一個身分鍵加入既有 group。
 // 只指派到既有 group;name 留空由對方登入後自動補上。
+// 非 owner 只能加入角色不超過自己的 group。
 func (a *Auth) AddGroupMemberHandler(w http.ResponseWriter, r *http.Request) {
 	id, ok := a.adminGuard(w, r)
 	if !ok {
@@ -125,14 +135,24 @@ func (a *Auth) AddGroupMemberHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Group, req.Subject = strings.TrimSpace(req.Group), strings.TrimSpace(req.Subject)
-	if !a.guardOwner(w, id, req.Subject) || !a.guardOwnerGroup(w, id, req.Group) {
+	if !a.guardOwner(w, id, req.Subject) {
 		return
 	}
 	if err := ValidateSubject(req.Subject); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	if err := a.permissions.AddGroupMember(req.Group, req.Subject, ""); err != nil {
+	add := func() error { return a.permissions.AddGroupMemberAs(id.Subject, req.Group, req.Subject) }
+	if a.isOwner(id.Subject) {
+		add = func() error { return a.permissions.AddGroupMember(req.Group, req.Subject, "") }
+	}
+	err := add()
+	if errors.Is(err, permission.ErrGrantExceeds) {
+		slog.Warn("拒絕一般管理員加入權限較高的群組成員", "by", id.Subject, "group", req.Group, "subject", req.Subject)
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "此群組的權限超過你的權限,只有 owner 可以加入成員"})
+		return
+	}
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}

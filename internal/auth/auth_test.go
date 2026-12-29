@@ -241,18 +241,18 @@ func TestDeleteUser_LastAdminProtection(t *testing.T) {
 func TestChangeOwnPassword(t *testing.T) {
 	a := newTestAuth(t)
 	w := adminRequest(t, a, a.ChangeOwnPasswordHandler, "local:alice", "alice",
-		`{"old_password":"wrong","new_password":"new456"}`)
+		`{"old_password":"wrong","new_password":"new45678"}`)
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("舊密碼錯誤應回 401,得到 %d", w.Code)
 	}
 
 	w = adminRequest(t, a, a.ChangeOwnPasswordHandler, "local:alice", "alice",
-		`{"old_password":"pw123","new_password":"new456"}`)
+		`{"old_password":"pw123","new_password":"new45678"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("改密碼應成功,得到 %d:%s", w.Code, w.Body)
 	}
 	hash, _ := a.accounts.Lookup("alice")
-	if !checkPassword(hash, "new456") {
+	if !checkPassword(hash, "new45678") {
 		t.Error("新密碼應已生效")
 	}
 }

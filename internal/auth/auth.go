@@ -5,7 +5,9 @@ package auth
 
 import (
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +23,10 @@ import (
 const (
 	loginMaxFailures = 10
 	loginWindow      = 15 * time.Minute
+
+	// 自助改密碼的嘗試上限(per-subject,成功與失敗都計)
+	passwordMaxPerWindow = 10
+	passwordWindow       = 15 * time.Minute
 )
 
 type loginAttempt struct {
@@ -46,6 +52,7 @@ type Auth struct {
 	loginAttempts map[string]*loginAttempt
 
 	authorizeLimit *rateLimiter // /api/authorize 的 per-subject 限流
+	passwordLimit  *rateLimiter // 自助改密碼的 per-subject 限流
 }
 
 // New 建立 Auth;需要設定(JWT/Discord)、帳號設定(可熱重載)、
@@ -56,6 +63,7 @@ func New(cfg *config.Config, accounts *Accounts, permissions *permission.Registr
 		cfg: cfg, accounts: accounts, permissions: permissions, reloadApps: reloadApps, appURLs: appURLs,
 		loginAttempts:  map[string]*loginAttempt{},
 		authorizeLimit: newRateLimiter(authorizeMaxPerWindow, authorizeWindow),
+		passwordLimit:  newRateLimiter(passwordMaxPerWindow, passwordWindow),
 	}
 }
 
@@ -311,6 +319,13 @@ func (a *Auth) ChangeOwnPasswordHandler(w http.ResponseWriter, r *http.Request) 
 		NewPassword string `json:"new_password"`
 	}
 	if !decodeJSON(w, r, &req) {
+		return
+	}
+	// 比對舊密碼前先計數,避免持有 cookie 的人無限次猜測密碼
+	if ok, wait := a.passwordLimit.allow(id.Subject); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		slog.Warn("修改密碼被限流", "subject", id.Subject)
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "嘗試次數過多,請稍後再試"})
 		return
 	}
 	hash, ok := a.accounts.Lookup(localUser)

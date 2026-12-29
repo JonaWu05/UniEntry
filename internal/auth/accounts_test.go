@@ -62,7 +62,7 @@ func TestCreateAndDeleteUser_SyncsAdmins(t *testing.T) {
 		"admins": ["local:alice", "local:bob"]
 	}`)
 
-	hash, err := HashPassword("pw123")
+	hash, err := HashPassword("pw123456")
 	if err != nil {
 		t.Fatal(err)
 	}

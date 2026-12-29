@@ -44,7 +44,7 @@
     </div>
     <div class="form-row action-row">
       <input id="new-user" placeholder="新帳號名稱" autocomplete="off">
-      <input id="new-pass" type="password" placeholder="密碼" autocomplete="new-password">
+      <input id="new-pass" type="password" placeholder="密碼(至少 8 個字元)" autocomplete="new-password">
       <button class="btn primary" id="create-user">新增帳號</button>
     </div>
   </section>
@@ -107,7 +107,7 @@
     </div>
     <div class="form-row action-row">
       <input id="old-pass" type="password" placeholder="舊密碼" autocomplete="current-password">
-      <input id="new-own-pass" type="password" placeholder="新密碼" autocomplete="new-password">
+      <input id="new-own-pass" type="password" placeholder="新密碼(至少 8 個字元)" autocomplete="new-password">
       <button class="btn primary" id="change-pass">修改密碼</button>
     </div>
   </section>
@@ -250,7 +250,7 @@ const actions = {
     const u = el.dataset.user;
     const values = await openModal({
       title: '重設密碼',
-      message: '替「' + u + '」設定新密碼。',
+      message: '替「' + u + '」設定新密碼(至少 8 個字元)。',
       confirmText: '重設密碼',
       fields: [
         { id: 'password', label: '新密碼', type: 'password', autocomplete: 'new-password' },
@@ -351,7 +351,9 @@ document.getElementById('change-pass').onclick = async () => {
   done('已修改密碼');
 };
 document.getElementById('reload').onclick = async () => {
-  await api('/api/admin/reload', {}); done('設定已重新載入');
+  const res = await api('/api/admin/reload', {});
+  done('設定已重新載入');
+  if (res.warning) showError(res.warning);
 };
 document.getElementById('logout').onclick = async () => {
   await fetch('/api/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' } });

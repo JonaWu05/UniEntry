@@ -3,6 +3,7 @@ package permission
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -182,6 +183,20 @@ func (r *Registry) GroupList() []GroupView {
 // (只指派到既有 group,不在此建立 group)。name 通常留空,待該人登入後由 NoteLogin 補上;
 // 若既有成員名稱為空且此次提供了非空 name,則補上(不覆蓋已有名稱)。
 func (r *Registry) AddGroupMember(group, subject, name string) error {
+	return r.addGroupMember("", group, subject, name)
+}
+
+// ErrGrantExceeds 表示 group 帶有操作者自己沒有的角色,不可由其加入成員。
+var ErrGrantExceeds = errors.New("此群組的權限超過操作者")
+
+// AddGroupMemberAs 同 AddGroupMember,但 group 的角色不得超過 grantor 目前擁有的角色,
+// 否則回傳 ErrGrantExceeds。判斷以磁碟上的設定為準,因為寫入後生效的就是那一份。
+func (r *Registry) AddGroupMemberAs(grantor, group, subject string) error {
+	return r.addGroupMember(grantor, group, subject, "")
+}
+
+// addGroupMember 為上述兩者的共同實作;grantor 為空字串時不檢查角色範圍。
+func (r *Registry) addGroupMember(grantor, group, subject, name string) error {
 	group = strings.TrimSpace(group)
 	subject = strings.TrimSpace(subject)
 	name = strings.TrimSpace(name)
@@ -195,6 +210,15 @@ func (r *Registry) AddGroupMember(group, subject, name string) error {
 		g, ok := f.Groups[group]
 		if !ok {
 			return false, fmt.Errorf("group 不存在:%s", group)
+		}
+		if grantor != "" {
+			s, err := buildSnapshot(*f)
+			if err != nil {
+				return false, err
+			}
+			if !s.canGrant(grantor, g) {
+				return false, ErrGrantExceeds
+			}
 		}
 		for i := range g.Members {
 			if strings.TrimSpace(g.Members[i].Subject) == subject {
@@ -274,16 +298,8 @@ func (r *Registry) HasPermission(subject, app, permission string) bool {
 	return contains(r.Resolve(subject).AppPermissions[app], permission)
 }
 
-// GroupHasGlobalRole 判斷 group 是否帶有指定的全域角色;group 不存在時為 false。
-func (r *Registry) GroupHasGlobalRole(group, role string) bool {
-	r.mu.RLock()
-	s := r.snap
-	r.mu.RUnlock()
-	return contains(s.groups[group].GlobalRoles, role)
-}
-
 // mutate 以 read-modify-write 更新 premission.json:讀檔 → fn 修改(回傳是否有變動與錯誤)
-// → 有變動才原子寫回並就地重載快照。整個過程持寫鎖以序列化並發變動。
+// → 有變動才驗證、原子寫回並就地替換快照;驗證不通過時檔案保持原樣。整個過程持寫鎖以序列化並發變動。
 // 與 internal/auth 的 Accounts.mutate 同一套路(此檔無密鑰,故權限用 0o644)。
 func (r *Registry) mutate(fn func(*file) (bool, error)) error {
 	r.mu.Lock()
@@ -307,15 +323,15 @@ func (r *Registry) mutate(fn func(*file) (bool, error)) error {
 	if !changed {
 		return nil // 無變動,不寫檔
 	}
+	s, err := buildSnapshot(f)
+	if err != nil {
+		return err
+	}
 	out, err := json.MarshalIndent(&f, "", "  ")
 	if err != nil {
 		return err
 	}
 	if err := fsutil.AtomicWrite(r.path, out, 0o644); err != nil {
-		return err
-	}
-	s, err := buildSnapshot(f)
-	if err != nil {
 		return err
 	}
 	r.snap = s
@@ -507,6 +523,41 @@ func (s *snapshot) resolve(subject string) IdentityAuthz {
 		out.AppPermissions[appID] = perms.sorted()
 	}
 	return out
+}
+
+// canGrant 判斷 grantor 是否擁有 g 帶來的每一個角色。app 角色包含經 includes 取得者;
+// 以角色而非權限比對,因為其他服務可能直接依角色名稱授權。
+// 呼叫端須先確認 grantor 是管理員,因此全域角色 admin 視為已擁有。
+func (s *snapshot) canGrant(grantor string, g Group) bool {
+	have := s.resolve(grantor)
+	for _, role := range cleanList(g.GlobalRoles) {
+		if role != "admin" && !contains(have.GlobalRoles, role) {
+			return false
+		}
+	}
+	for appID, roles := range cleanMapList(g.AppRoles) {
+		held := stringSet{}
+		for _, role := range have.AppRoles[appID] {
+			s.collectRoles(appID, role, held)
+		}
+		for _, role := range roles {
+			if _, ok := held[role]; !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// collectRoles 把 role 與其 includes 的所有角色加入 out。
+func (s *snapshot) collectRoles(appID, role string, out stringSet) {
+	if _, ok := out[role]; ok {
+		return
+	}
+	out[role] = struct{}{}
+	for _, included := range s.apps[appID].Roles[role].Includes {
+		s.collectRoles(appID, included, out)
+	}
 }
 
 func (s *snapshot) expandRolePermissions(appID, role string, stack []string) ([]string, error) {

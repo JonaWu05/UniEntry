@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -70,10 +71,19 @@ func LoadAccounts(path string) (*Accounts, error) {
 // Reload 重新讀取設定檔並就地替換快照;供管理員手動觸發、免重啟。
 // 解析失敗時回傳錯誤且不動既有設定(避免半形檔打斷登入)。
 func (a *Accounts) Reload() error {
+	return a.reloadThen(func() error { return nil })
+}
+
+// reloadThen 解析設定檔成功後先執行 next,next 成功才替換快照,使兩份設定一起生效;
+// 任一步失敗都不動既有設定。next 於持寫鎖時執行,不可再存取 Accounts。
+func (a *Accounts) reloadThen(next func() error) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s, err := parseAccounts(a.path)
 	if err != nil {
+		return fmt.Errorf("帳號設定:%w", err)
+	}
+	if err := next(); err != nil {
 		return err
 	}
 	a.snap = s
